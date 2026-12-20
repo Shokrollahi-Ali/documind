@@ -81,7 +81,7 @@ async def answer_document_question(
             detail="A valid answer could not be generated",
         ) from error
     except APIError as error:
-        logger.error("Answer provider failure: %s", type(error).__name__)
+        logger.exception("Answer provider failure")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Document answer generation is temporarily unavailable",
