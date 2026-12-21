@@ -9,6 +9,7 @@ from documind.api.request_size import MULTIPART_OVERHEAD_BYTES, MaxBodySizeMiddl
 from documind.api.router import api_router
 from documind.core.config import Settings
 from documind.core.logging_config import configure_api_logging
+from documind.core.rate_limiting import create_rate_limiter
 from documind.db.session import create_database_engine, create_session_factory
 from documind.documents.answer_model import create_answer_model
 from documind.documents.embeddings import create_embeddings
@@ -24,6 +25,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         try:
             application.state.session_factory = create_session_factory(engine)
+            application.state.rate_limiter = create_rate_limiter(config)
             application.state.embeddings = None
             application.state.answer_model = None
 

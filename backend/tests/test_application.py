@@ -14,6 +14,7 @@ def test_disables_documentation_in_production() -> None:
         Settings(
             environment="production",
             database_url="postgresql+psycopg://documind:production-secret@db.internal/documind",
+            rate_limit_storage_url="redis://cache.internal:6379/1",
         )
     )
 

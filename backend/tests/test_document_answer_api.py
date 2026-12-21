@@ -13,7 +13,12 @@ from openai import APIConnectionError, APIStatusError, APITimeoutError
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from documind.api.dependencies import get_answer_model, get_current_user, get_embeddings
+from documind.api.dependencies import (
+    get_answer_model,
+    get_current_user,
+    get_embeddings,
+    get_settings,
+)
 from documind.conversations.messages import ConversationChangedError
 from documind.core.config import Settings
 from documind.db.session import get_database_session, get_database_session_factory
@@ -245,3 +250,23 @@ def test_accepts_maximum_question_length(client: TestClient) -> None:
         response = client.post(f"/documents/{uuid4()}/answer", json={"question": "x" * 2000})
     assert response.status_code == 200
     assert service.call_args.kwargs["question"] == "x" * 2000
+
+
+def test_questions_over_the_rate_limit_are_rejected(client: TestClient) -> None:
+    application = cast(FastAPI, client.app)
+    application.dependency_overrides[get_settings] = lambda: Settings(
+        _env_file=None, question_rate_limit="2/minute"
+    )
+    document_id = uuid4()
+    answer = DocumentAnswerResponse(answer="Sixty days.", sources=[])
+
+    with patch("documind.api.document_answer.answer_conversation", return_value=answer) as service:
+        responses = [
+            client.post(f"/documents/{document_id}/answer", json={"question": "Notice period?"})
+            for _ in range(3)
+        ]
+
+    assert [response.status_code for response in responses] == [200, 200, 429]
+    assert responses[2].json() == {"detail": "Too many requests. Please try again later."}
+    assert 1 <= int(responses[2].headers["Retry-After"]) <= 60
+    assert service.await_count == 2

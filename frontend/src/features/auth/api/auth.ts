@@ -34,6 +34,7 @@ export async function submitCredentials(action: "login" | "register", credential
   if (response.status === 401) throw new Error("The email or password is incorrect.");
   if (response.status === 409) throw new Error("An account with this email already exists. Sign in instead.");
   if (response.status === 422) throw new Error("Check your email and password and try again.");
+  if (response.status === 429) throw new Error("Too many attempts. Wait a minute and try again.");
   if (!response.ok) throw new Error("The request could not be confirmed. Please try again later.");
   return parseUser(await response.json());
 }

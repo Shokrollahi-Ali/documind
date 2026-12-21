@@ -161,6 +161,7 @@ def test_login_returns_public_user_and_configured_cookie(
         _env_file=None,
         environment=environment,
         database_url="postgresql+psycopg://app:test-password@db.internal/documind",
+        rate_limit_storage_url="redis://cache.internal:6379/1",
         session_cookie_name="custom_session",
         session_lifetime_seconds=1800,
     )
@@ -335,6 +336,7 @@ def test_logout_clears_configured_cookie(
         _env_file=None,
         environment=environment,
         database_url="postgresql+psycopg://app:test-password@db.internal/documind",
+        rate_limit_storage_url="redis://cache.internal:6379/1",
         session_cookie_name="custom_session",
     )
     application = cast(FastAPI, client.app)
@@ -385,3 +387,31 @@ def test_logout_database_failure_does_not_report_success_or_clear_cookie(
     assert "Logout database failure" in caplog.text
     assert "private-database-details" not in caplog.text
     assert "private-token" not in caplog.text
+
+
+def test_login_attempts_over_the_rate_limit_are_rejected(client: TestClient) -> None:
+    application = cast(FastAPI, client.app)
+    application.dependency_overrides[get_settings] = lambda: Settings(
+        _env_file=None, login_rate_limit="2/minute"
+    )
+
+    with patch(
+        "documind.api.auth.login_user",
+        side_effect=InvalidCredentialsError("private-detail"),
+    ) as login_user:
+        responses = [
+            client.post(
+                "/auth/login",
+                json={"email": email, "password": "wrong-password"},
+            )
+            for email in ["alice@example.com", "Alice@Example.com", "alice@example.com"]
+        ]
+        other_user_response = client.post(
+            "/auth/login",
+            json={"email": "bob@example.com", "password": "wrong-password"},
+        )
+
+    assert [response.status_code for response in responses] == [401, 401, 429]
+    assert int(responses[2].headers["Retry-After"]) >= 1
+    assert other_user_response.status_code == 401
+    assert login_user.await_count == 3

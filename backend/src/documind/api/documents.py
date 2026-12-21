@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, UploadFi
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from documind.api.dependencies import get_current_user, get_settings
+from documind.api.dependencies import get_current_user, get_settings, limit_uploads
 from documind.api.routes import DOCUMENT_ID, DOCUMENTS
 from documind.api.upload_validation import validate_document_upload
 from documind.core.config import Settings
@@ -35,7 +35,12 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["documents"])
 
 
-@router.post(DOCUMENTS, response_model=DocumentResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    DOCUMENTS,
+    response_model=DocumentResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(limit_uploads)],
+)
 async def upload_document(
     file: UploadFile,
     user: Annotated[User, Depends(get_current_user)],

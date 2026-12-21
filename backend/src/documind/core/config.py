@@ -1,9 +1,11 @@
 from typing import Literal, Self
 
-from pydantic import AnyHttpUrl, Field, SecretStr, model_validator
+from limits import parse_many
+from pydantic import AnyHttpUrl, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LOCAL_DATABASE_PASSWORD = "documind-local-only"
+IN_MEMORY_RATE_LIMIT_STORAGE = "memory://"
 
 
 class Settings(BaseSettings):
@@ -39,6 +41,16 @@ class Settings(BaseSettings):
     s3_endpoint_url: AnyHttpUrl | None = None
     s3_access_key_id: SecretStr | None = None
     s3_secret_access_key: SecretStr | None = None
+    rate_limit_storage_url: SecretStr = SecretStr(IN_MEMORY_RATE_LIMIT_STORAGE)
+    question_rate_limit: str = "10/minute;200/day"
+    upload_rate_limit: str = "20/hour"
+    login_rate_limit: str = "5/minute"
+
+    @field_validator("question_rate_limit", "upload_rate_limit", "login_rate_limit")
+    @classmethod
+    def validate_rate_limit(cls, value: str) -> str:
+        parse_many(value)
+        return value
 
     @model_validator(mode="after")
     def reject_local_database_in_production(self) -> Self:
@@ -48,6 +60,18 @@ class Settings(BaseSettings):
         ):
             raise ValueError(
                 "DOCUMIND_DATABASE_URL must be set to a production database "
+                "when DOCUMIND_ENVIRONMENT is production"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def reject_in_memory_rate_limits_in_production(self) -> Self:
+        if (
+            self.environment == "production"
+            and self.rate_limit_storage_url.get_secret_value() == IN_MEMORY_RATE_LIMIT_STORAGE
+        ):
+            raise ValueError(
+                "DOCUMIND_RATE_LIMIT_STORAGE_URL must be set to a shared Redis "
                 "when DOCUMIND_ENVIRONMENT is production"
             )
         return self

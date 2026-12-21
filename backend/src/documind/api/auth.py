@@ -2,15 +2,22 @@ import logging
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from limits.aio.strategies import SlidingWindowCounterRateLimiter
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from documind.api.dependencies import get_current_user, get_settings
+from documind.api.dependencies import (
+    enforce_api_rate_limit,
+    get_current_user,
+    get_rate_limiter,
+    get_settings,
+)
 from documind.api.routes import CURRENT_USER, LOGIN, LOGOUT, REGISTER
 from documind.auth.login import InvalidCredentialsError, login_user
 from documind.auth.registration import EmailAlreadyRegisteredError, register_user
 from documind.auth.sessions import delete_auth_session
 from documind.core.config import Settings
+from documind.core.rate_limiting import create_email_identifier
 from documind.db.session import get_database_session
 from documind.models.user import User
 from documind.schemas.auth import LoginRequest, RegisterRequest, UserResponse
@@ -55,7 +62,15 @@ async def login(
     response: Response,
     database_session: Annotated[AsyncSession, Depends(get_database_session)],
     settings: Annotated[Settings, Depends(get_settings)],
+    rate_limiter: Annotated[SlidingWindowCounterRateLimiter, Depends(get_rate_limiter)],
 ) -> UserResponse:
+    await enforce_api_rate_limit(
+        rate_limiter,
+        settings.login_rate_limit,
+        "login",
+        create_email_identifier(credentials.email),
+    )
+
     try:
         result = await login_user(
             database_session=database_session,

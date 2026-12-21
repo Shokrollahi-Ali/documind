@@ -13,7 +13,7 @@ from pypdf import PdfWriter
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from documind.api.dependencies import get_current_user
+from documind.api.dependencies import get_current_user, get_settings
 from documind.core.config import Settings
 from documind.db.session import get_database_session
 from documind.main import create_app
@@ -402,3 +402,41 @@ def test_document_operations_require_valid_authentication(
     list_documents.assert_not_awaited()
     get_document.assert_not_awaited()
     delete_document.assert_not_awaited()
+
+
+def test_uploads_over_the_rate_limit_are_rejected(
+    client: TestClient,
+    pdf_content: bytes,
+    current_user: User,
+) -> None:
+    application = cast(FastAPI, client.app)
+    application.dependency_overrides[get_settings] = lambda: Settings(
+        _env_file=None,
+        s3_bucket="test-documents",
+        max_upload_size_bytes=1024 * 1024,
+        upload_rate_limit="1/hour",
+    )
+    document_id = uuid4()
+    document = Document(
+        id=document_id,
+        owner_id=current_user.id,
+        original_filename="document.pdf",
+        storage_key=f"documents/{document_id}.pdf",
+        content_type="application/pdf",
+        size_bytes=len(pdf_content),
+        status=DocumentStatus.UPLOADED,
+        created_at=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+
+    with patch("documind.api.documents.create_document", return_value=document) as create:
+        responses = [
+            client.post(
+                "/documents",
+                files={"file": ("document.pdf", pdf_content, "application/pdf")},
+            )
+            for _ in range(2)
+        ]
+
+    assert [response.status_code for response in responses] == [201, 429]
+    assert int(responses[1].headers["Retry-After"]) >= 1
+    assert create.await_count == 1

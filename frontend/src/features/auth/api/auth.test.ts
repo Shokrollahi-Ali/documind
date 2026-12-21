@@ -12,7 +12,7 @@ it.each([null, {}, { id: "x", email: "e", created_at: "invalid" }])("rejects mal
   await expect(getCurrentUser(new AbortController().signal)).rejects.toThrow("Unexpected account response");
 });
 
-it.each([[401, "email or password"], [409, "already exists"], [422, "Check your email"], [503, "could not be confirmed"]])("handles authentication status %s", async (status, message) => {
+it.each([[401, "email or password"], [409, "already exists"], [422, "Check your email"], [429, "Too many attempts"], [503, "could not be confirmed"]])("handles authentication status %s", async (status, message) => {
   const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: Number(status) }));
   vi.stubGlobal("fetch", fetchMock);
   await expect(submitCredentials("register", { email: "reader@example.com", password: "long-test-passphrase" })).rejects.toThrow(String(message));

@@ -4,6 +4,7 @@ from pydantic import ValidationError
 from documind.core.config import Settings
 
 PRODUCTION_DATABASE_URL = "postgresql+psycopg://documind:production-secret@db.internal/documind"
+PRODUCTION_RATE_LIMIT_STORAGE_URL = "redis://cache.internal:6379/1"
 
 
 @pytest.mark.parametrize("timeout", [0, -1])
@@ -57,6 +58,7 @@ def test_accepts_explicit_database_url_in_production() -> None:
         _env_file=None,
         environment="production",
         database_url=PRODUCTION_DATABASE_URL,
+        rate_limit_storage_url=PRODUCTION_RATE_LIMIT_STORAGE_URL,
     )
 
     assert settings.database_url.get_secret_value() == PRODUCTION_DATABASE_URL
@@ -145,3 +147,38 @@ def test_rejects_invalid_conversation_history_limit(turns: int) -> None:
 def test_reads_conversation_history_limit(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DOCUMIND_CONVERSATION_HISTORY_MAX_TURNS", "3")
     assert Settings(_env_file=None).conversation_history_max_turns == 3
+
+
+def test_rejects_in_memory_rate_limits_in_production() -> None:
+    with pytest.raises(ValidationError, match="DOCUMIND_RATE_LIMIT_STORAGE_URL must be set"):
+        Settings(_env_file=None, environment="production", database_url=PRODUCTION_DATABASE_URL)
+
+
+@pytest.mark.parametrize("environment", ["development", "test"])
+def test_allows_in_memory_rate_limits_outside_production(environment: str) -> None:
+    settings = Settings(_env_file=None, environment=environment)
+
+    assert settings.rate_limit_storage_url.get_secret_value() == "memory://"
+
+
+def test_reads_rate_limits_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DOCUMIND_QUESTION_RATE_LIMIT", "5/minute;100/day")
+    monkeypatch.setenv("DOCUMIND_UPLOAD_RATE_LIMIT", "3/hour")
+    monkeypatch.setenv("DOCUMIND_LOGIN_RATE_LIMIT", "10/minute")
+
+    settings = Settings(_env_file=None)
+
+    assert settings.question_rate_limit == "5/minute;100/day"
+    assert settings.upload_rate_limit == "3/hour"
+    assert settings.login_rate_limit == "10/minute"
+
+
+@pytest.mark.parametrize(
+    "field_name",
+    ["question_rate_limit", "upload_rate_limit", "login_rate_limit"],
+)
+def test_rejects_invalid_rate_limit(field_name: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(f"DOCUMIND_{field_name.upper()}", "ten per minute")
+
+    with pytest.raises(ValidationError, match=field_name):
+        Settings(_env_file=None)

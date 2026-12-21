@@ -14,6 +14,7 @@ from documind.api.dependencies import (
     get_current_user,
     get_embeddings,
     get_settings,
+    limit_questions,
 )
 from documind.api.routes import DOCUMENT_ANSWER
 from documind.conversations.answers import answer_conversation
@@ -37,7 +38,11 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["documents"])
 
 
-@router.post(DOCUMENT_ANSWER, response_model=DocumentAnswerResponse)
+@router.post(
+    DOCUMENT_ANSWER,
+    response_model=DocumentAnswerResponse,
+    dependencies=[Depends(limit_questions)],
+)
 async def answer_document_question(
     document_id: UUID,
     answer_request: DocumentAnswerRequest,
