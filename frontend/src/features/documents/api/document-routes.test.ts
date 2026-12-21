@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import { documentsPath, getDocumentAnswerPath, getDocumentPath } from "./document-routes";
+import { documentsPath, getDocumentAnswerPath, getDocumentHistoryPath, getDocumentPath } from "./document-routes";
 
 const documentId = "fdc6e6a9-4585-477e-b53a-2576edb7a0e1";
 
@@ -18,4 +18,8 @@ it("encodes characters that are unsafe in a path", () => {
 
 it("builds the path for asking a question about one document", () => {
   expect(getDocumentAnswerPath(documentId)).toBe(`/api/documents/${documentId}/answer`);
+});
+
+it("builds the path for one document's conversation history", () => {
+  expect(getDocumentHistoryPath(documentId)).toBe(`/api/documents/${documentId}/history`);
 });

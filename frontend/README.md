@@ -58,6 +58,7 @@ All settings are server-only environment variables.
 | `GET /api/documents`, `POST /api/documents` | `/documents` |
 | `DELETE /api/documents/{id}` | `/documents/{id}` |
 | `POST /api/documents/{id}/answer` | `/documents/{id}/answer` |
+| `GET /api/documents/{id}/history` | `/documents/{id}/history` |
 
 - Only the session cookie is forwarded to FastAPI, and cookie attributes from the backend are passed back unchanged.
 - Every request that changes something must carry an `Origin` header matching `DOCUMIND_APP_ORIGIN`. Browsers add it automatically, and other clients must send it. Other origins are rejected before they reach FastAPI.
@@ -69,7 +70,7 @@ All settings are server-only environment variables.
 
 - The document list refreshes every 3 seconds while any document on the page is still preparing, and pauses while the browser tab is hidden.
 - Pending questions and their loading state stay with their document when you switch documents. Only one question per document can be in progress at a time.
-- Questions are independent. Each document’s questions and answers stay in workspace memory while you switch documents. History is cleared on reload or sign-out, and deleting a document clears its history. History is not saved to browser storage or the backend.
+- Each successful question and answer is saved by the backend. The current UI keeps displayed turns in workspace memory while you switch documents, but does not yet restore saved history after a reload. Deleting a document deletes its saved history.
 - The answer text from the model contains markers like `[chunk 3]`. The app turns them into numbered source buttons and drops any marker that has no matching source.
 - A 401 from any request returns the user to the sign-in screen with a message.
 

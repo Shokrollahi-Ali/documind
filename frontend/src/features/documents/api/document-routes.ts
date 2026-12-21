@@ -7,3 +7,7 @@ export function getDocumentPath(documentId: string): string {
 export function getDocumentAnswerPath(documentId: string): string {
   return `${getDocumentPath(documentId)}/answer`;
 }
+
+export function getDocumentHistoryPath(documentId: string): string {
+  return `${getDocumentPath(documentId)}/history`;
+}

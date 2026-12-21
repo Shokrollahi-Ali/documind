@@ -15,3 +15,7 @@ export function getDocumentApiConfiguration() {
 export function getDocumentAnswerConfiguration(documentId: string) {
   return { url: getApiUrl(`documents/${documentId}/answer`), timeoutMs: getAnswerTimeoutMs() };
 }
+
+export function getDocumentHistoryConfiguration(documentId: string) {
+  return { url: getApiUrl(`documents/${documentId}/history`), timeoutMs: getApiTimeoutMs() };
+}
