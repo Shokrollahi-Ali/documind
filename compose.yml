@@ -52,10 +52,10 @@ services:
     <<: *backend
     command:
       - celery
+      - --quiet
       - -A
       - documind.worker
       - worker
-      - --loglevel=INFO
       - --concurrency=${DOCUMIND_WORKER_CONCURRENCY:-2}
     stop_grace_period: ${DOCUMIND_WORKER_STOP_GRACE_PERIOD:-5m}
 

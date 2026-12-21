@@ -1,9 +1,9 @@
 import asyncio
-import logging
 from contextlib import closing
 
 from documind.core.celery import create_celery_app
 from documind.core.config import Settings
+from documind.core.logging_config import configure_logging
 from documind.db.session import create_database_engine, create_session_factory
 from documind.documents.dispatch import dispatch_processing_requests
 
@@ -26,10 +26,7 @@ async def run_dispatcher(settings: Settings) -> None:
 
 def main() -> None:
     settings = Settings()
-    logging.basicConfig(
-        level=settings.log_level,
-        format="%(asctime)s %(levelname)s %(name)s %(message)s",
-    )
+    configure_logging(settings.log_level)
 
     try:
         asyncio.run(run_dispatcher(settings))

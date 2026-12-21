@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from documind.api.request_size import MULTIPART_OVERHEAD_BYTES, MaxBodySizeMiddleware
 from documind.api.router import api_router
 from documind.core.config import Settings
+from documind.core.logging_config import configure_api_logging
 from documind.db.session import create_database_engine, create_session_factory
 from documind.documents.answer_model import create_answer_model
 from documind.documents.embeddings import create_embeddings
@@ -65,4 +66,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     return app
 
 
-app = create_app()
+settings = Settings()
+configure_api_logging(settings.log_level)
+app = create_app(settings)

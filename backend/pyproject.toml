@@ -17,6 +17,7 @@ dependencies = [
     "pwdlib[argon2]>=0.3.1",
     "pydantic-settings>=2.15.0",
     "pypdf>=6.19.0",
+    "python-json-logger>=4.2.0",
     "python-multipart>=0.0.32",
     "sqlalchemy[asyncio]>=2.0.54",
     "uvicorn[standard]>=0.53.0",
