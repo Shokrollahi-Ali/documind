@@ -65,7 +65,9 @@ it("loads the latest conversation and then older turns in order", async () => {
 
   await act(async () => { await result.current.fetchNextPage(); });
 
-  expect(result.current.turns.map((turn) => turn.question)).toEqual(["First question?", "Follow-up?"]);
+  await waitFor(() =>
+    expect(result.current.turns.map((turn) => turn.question)).toEqual(["First question?", "Follow-up?"]),
+  );
   expect(result.current.hasNextPage).toBe(false);
   expect(vi.mocked(getDocumentHistory).mock.calls.map((call) => call[2])).toEqual([null, 3]);
 });
@@ -79,6 +81,6 @@ it("offers a retry when loading fails", async () => {
   await waitFor(() => expect(result.current.isError).toBe(true));
   await act(async () => { await result.current.refetch(); });
 
-  expect(result.current.isSuccess).toBe(true);
+  await waitFor(() => expect(result.current.isSuccess).toBe(true));
   expect(result.current.turns).toEqual([]);
 });
