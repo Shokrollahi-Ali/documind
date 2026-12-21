@@ -7,8 +7,9 @@ import Button from "@/components/button";
 import { formatQuestionCounter, validateQuestion } from "../lib/question";
 import styles from "./document-workspace.module.css";
 
-export default function QuestionForm({ isAsking, errorMessage, onAsk }: {
+export default function QuestionForm({ isAsking, isDisabled = false, errorMessage, onAsk }: {
   isAsking: boolean;
+  isDisabled?: boolean;
   errorMessage: string | null;
   onAsk: (question: string, onAnswered: () => void) => void;
 }) {
@@ -25,7 +26,7 @@ export default function QuestionForm({ isAsking, errorMessage, onAsk }: {
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (isAsking) return;
+    if (isAsking || isDisabled) return;
 
     const error = validateQuestion(draft);
     setValidationError(error);
@@ -45,13 +46,13 @@ export default function QuestionForm({ isAsking, errorMessage, onAsk }: {
           id={inputId}
           value={draft}
           onChange={handleChange}
-          disabled={isAsking}
+          disabled={isAsking || isDisabled}
           placeholder="Ask anything about this document"
           autoComplete="off"
           aria-invalid={Boolean(shownError)}
           className="h-9 min-w-0 flex-1 rounded-lg border border-zinc-300 bg-transparent px-3 text-base placeholder:text-zinc-500 focus-visible:outline-2 focus-visible:outline-blue-600 disabled:opacity-50 dark:border-zinc-700"
         />
-        <Button type="submit" variant="primary" disabled={isAsking}>
+        <Button type="submit" variant="primary" disabled={isAsking || isDisabled}>
           {isAsking ? "Asking…" : "Ask"}
         </Button>
       </div>

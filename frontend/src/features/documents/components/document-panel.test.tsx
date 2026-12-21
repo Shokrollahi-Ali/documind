@@ -1,9 +1,21 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
+import { getDocumentHistory } from "../api/get-document-history";
 import type { DocumentMetadata } from "../lib/document";
 import DocumentPanel from "./document-panel";
+
+vi.mock("../api/get-document-history", () => ({ getDocumentHistory: vi.fn() }));
+
+beforeEach(() => {
+  vi.mocked(getDocumentHistory).mockResolvedValue({
+    document_id: "fdc6e6a9-4585-477e-b53a-2576edb7a0e1",
+    messages: [],
+    has_more: false,
+    next_before_position: null,
+  });
+});
 
 function createDocument(status: DocumentMetadata["status"]): DocumentMetadata {
   return {
@@ -19,7 +31,7 @@ function createDocument(status: DocumentMetadata["status"]): DocumentMetadata {
 function renderPanel(document: DocumentMetadata | null) {
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <DocumentPanel document={document} history={{ getTurns: () => [], addTurn: vi.fn(), clearTurns: vi.fn() }} />
+      <DocumentPanel document={document} />
     </QueryClientProvider>,
   );
 }

@@ -1,12 +1,10 @@
-import type { ConversationHistory } from "../hooks/use-conversation-history";
 import type { DocumentMetadata } from "../lib/document";
 import { getDocumentStage } from "../lib/document-status";
 import QuestionPanel from "./question-panel";
 import styles from "./document-workspace.module.css";
 
-export default function DocumentPanel({ document, history }: {
+export default function DocumentPanel({ document }: {
   document: DocumentMetadata | null;
-  history: ConversationHistory;
 }) {
   if (!document) {
     return (
@@ -29,12 +27,7 @@ export default function DocumentPanel({ document, history }: {
         </p>
       )}
       {stage === "ready" && (
-        <QuestionPanel
-          key={document.id}
-          documentId={document.id}
-          turns={history.getTurns(document.id)}
-          onTurnAdded={(turn) => history.addTurn(document.id, turn)}
-        />
+        <QuestionPanel key={document.id} documentId={document.id} />
       )}
       {stage === "failed" && (
         <>

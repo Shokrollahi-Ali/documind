@@ -3,6 +3,8 @@ import { isDocumentAnswer } from "../lib/document-answer";
 import type { DocumentAnswer } from "../lib/document-answer";
 import { getDocumentAnswerPath } from "./document-routes";
 
+export class AnswerConflictError extends Error {}
+
 function getAnswerError(payload: unknown): string {
   if (
     typeof payload === "object" && payload !== null &&
@@ -31,7 +33,9 @@ export async function askDocument(documentId: string, question: string): Promise
   const payload: unknown = await response.json().catch(() => null);
 
   if (!response.ok) {
-    throw new Error(getAnswerError(payload));
+    const message = getAnswerError(payload);
+    if (response.status === 409) throw new AnswerConflictError(message);
+    throw new Error(message);
   }
 
   if (!isDocumentAnswer(payload)) {

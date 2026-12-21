@@ -1,21 +1,13 @@
 import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
 
-import { askDocument } from "../api/ask-document";
-import type { DocumentAnswer } from "../lib/document-answer";
-
-export type ConversationTurn = {
-  question: string;
-  answer: DocumentAnswer;
-};
+import { AnswerConflictError, askDocument } from "../api/ask-document";
+import { getConversationHistoryQueryKey } from "./use-conversation-history";
 
 export function getDocumentAnswerMutationKey(documentId: string) {
   return ["document-answer", documentId] as const;
 }
 
-export function useDocumentConversation(
-  documentId: string,
-  onTurnAdded: (turn: ConversationTurn) => void,
-) {
+export function useDocumentConversation(documentId: string) {
   const queryClient = useQueryClient();
   const mutationKey = getDocumentAnswerMutationKey(documentId);
   const requests = useMutationState({
@@ -32,7 +24,14 @@ export function useDocumentConversation(
   const asking = useMutation({
     mutationKey,
     mutationFn: (question: string) => askDocument(documentId, question),
-    onSuccess: (answer, question) => onTurnAdded({ question, answer }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: getConversationHistoryQueryKey(documentId) });
+    },
+    onError: async (error) => {
+      if (error instanceof AnswerConflictError) {
+        await queryClient.invalidateQueries({ queryKey: getConversationHistoryQueryKey(documentId) });
+      }
+    },
     retry: false,
   });
 

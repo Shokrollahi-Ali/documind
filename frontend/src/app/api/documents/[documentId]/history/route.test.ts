@@ -40,6 +40,16 @@ it("forwards pagination with only the session cookie", async () => {
   expect(options.headers.get("cookie")).toBe("documind_session=history-session");
 });
 
+it("sends the default limit when no pagination is given", async () => {
+  const fetchMock = vi.fn().mockResolvedValue(Response.json({}));
+  vi.stubGlobal("fetch", fetchMock);
+
+  await loadHistory(documentId, "");
+
+  const [url] = fetchMock.mock.calls[0];
+  expect(url.toString()).toBe(`http://backend:8000/api/documents/${documentId}/history?limit=50`);
+});
+
 it.each([401, 404, 503])("preserves backend status %i", async (status) => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ detail: "Rejected" }, { status })));
 
@@ -75,4 +85,13 @@ it("returns a safe error when the backend is unavailable", async () => {
 
   expect(response.status).toBe(502);
   expect(await response.text()).not.toContain("private backend details");
+});
+
+it("aborts a request that exceeds the history timeout", async () => {
+  vi.stubEnv("DOCUMIND_API_TIMEOUT_MS", "10");
+  vi.stubGlobal("fetch", vi.fn((_url: URL, options: RequestInit) => new Promise((_resolve, reject) => {
+    options.signal?.addEventListener("abort", () => reject(options.signal?.reason), { once: true });
+  })));
+
+  expect((await loadHistory()).status).toBe(504);
 });

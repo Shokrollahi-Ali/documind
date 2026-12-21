@@ -1,25 +1,44 @@
 import { getDocumentHistoryConfiguration, isDocumentId } from "@/lib/server/document-api";
+import { jsonError } from "@/lib/server/json-request";
 import { getSessionHeaders } from "@/lib/server/session-cookies";
+
+const defaultHistoryLimit = 50;
+const minimumHistoryLimit = 1;
+const maximumHistoryLimit = 100;
+const minimumBeforePosition = 1;
+
+type HistoryPagination = {
+  limit: number;
+  beforePosition: number | null;
+};
+
+function isIntegerInRange(value: number, minimum: number, maximum: number = Number.MAX_SAFE_INTEGER): boolean {
+  return Number.isSafeInteger(value) && value >= minimum && value <= maximum;
+}
+
+function parsePagination(query: URLSearchParams): HistoryPagination | null {
+  const limitValue = query.get("limit");
+  const limit = limitValue === null ? defaultHistoryLimit : Number(limitValue);
+  if (!isIntegerInRange(limit, minimumHistoryLimit, maximumHistoryLimit)) return null;
+
+  const beforePositionValue = query.get("before_position");
+  if (beforePositionValue === null) return { limit, beforePosition: null };
+
+  const beforePosition = Number(beforePositionValue);
+  if (!isIntegerInRange(beforePosition, minimumBeforePosition)) return null;
+
+  return { limit, beforePosition };
+}
 
 export async function GET(
   request: Request,
   { params }: { params: Promise<{ documentId: string }> },
 ): Promise<Response> {
   const { documentId } = await params;
-  if (!isDocumentId(documentId)) {
-    return Response.json({ detail: "Invalid document ID." }, { status: 422 });
-  }
+  if (!isDocumentId(documentId)) return jsonError("Invalid document ID.", 422);
 
-  const query = new URL(request.url).searchParams;
-  const limit = Number(query.get("limit") ?? "50");
-  const beforePositionValue = query.get("before_position");
-  const beforePosition = beforePositionValue === null ? null : Number(beforePositionValue);
-  if (
-    !Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
-    (beforePosition !== null && (!Number.isSafeInteger(beforePosition) || beforePosition < 1))
-  ) {
-    return Response.json({ detail: "Invalid pagination parameters." }, { status: 422 });
-  }
+  const pagination = parsePagination(new URL(request.url).searchParams);
+  if (pagination === null) return jsonError("Invalid pagination parameters.", 422);
 
   let configuration: ReturnType<typeof getDocumentHistoryConfiguration>;
   let headers: Headers;
@@ -28,12 +47,12 @@ export async function GET(
     headers = getSessionHeaders(request);
   } catch (error) {
     console.error("Invalid document history configuration", error);
-    return Response.json({ detail: "Conversation history is not configured." }, { status: 503 });
+    return jsonError("Conversation history is not configured.", 503);
   }
 
-  configuration.url.searchParams.set("limit", String(limit));
-  if (beforePosition !== null) {
-    configuration.url.searchParams.set("before_position", String(beforePosition));
+  configuration.url.searchParams.set("limit", String(pagination.limit));
+  if (pagination.beforePosition !== null) {
+    configuration.url.searchParams.set("before_position", String(pagination.beforePosition));
   }
 
   const timeoutSignal = AbortSignal.timeout(configuration.timeoutMs);
@@ -53,9 +72,6 @@ export async function GET(
     });
   } catch (error) {
     console.error("Document history request failed", error);
-    return Response.json(
-      { detail: "Conversation history is temporarily unavailable." },
-      { status: timeoutSignal.aborted ? 504 : 502 },
-    );
+    return jsonError("Conversation history is temporarily unavailable.", timeoutSignal.aborted ? 504 : 502);
   }
 }

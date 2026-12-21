@@ -1,30 +1,50 @@
-import { useState } from "react";
+import { useInfiniteQuery } from "@tanstack/react-query";
 
-import type { ConversationTurn } from "./use-document-conversation";
+import { getDocumentHistory } from "../api/get-document-history";
+import type { ConversationMessage } from "../api/get-document-history";
+import type { DocumentAnswer } from "../lib/document-answer";
 
-export function useConversationHistory() {
-  const [turnsByDocument, setTurnsByDocument] = useState<Record<string, ConversationTurn[]>>({});
+export type ConversationTurn = {
+  id: string;
+  question: string;
+  answer: DocumentAnswer;
+};
 
-  function getTurns(documentId: string): ConversationTurn[] {
-    return turnsByDocument[documentId] ?? [];
-  }
+export const conversationHistoryPageSize = 50;
 
-  function addTurn(documentId: string, turn: ConversationTurn) {
-    setTurnsByDocument((current) => ({
-      ...current,
-      [documentId]: [...(current[documentId] ?? []), turn],
-    }));
-  }
+export function getConversationHistoryQueryKey(documentId: string) {
+  return ["conversation-history", documentId] as const;
+}
 
-  function clearTurns(documentId: string) {
-    setTurnsByDocument((current) => {
-      const remainingTurns = { ...current };
-      delete remainingTurns[documentId];
-      return remainingTurns;
+function messagesToTurns(messages: ConversationMessage[]): ConversationTurn[] {
+  const turns: ConversationTurn[] = [];
+
+  for (let index = 0; index < messages.length; index += 2) {
+    const question = messages[index];
+    const answer = messages[index + 1];
+    turns.push({
+      id: question.id,
+      question: question.content,
+      answer: { answer: answer.content, sources: answer.citations },
     });
   }
 
-  return { getTurns, addTurn, clearTurns };
+  return turns;
 }
 
-export type ConversationHistory = ReturnType<typeof useConversationHistory>;
+export function useConversationHistory(documentId: string) {
+  const query = useInfiniteQuery({
+    queryKey: getConversationHistoryQueryKey(documentId),
+    queryFn: ({ pageParam, signal }) =>
+      getDocumentHistory(documentId, conversationHistoryPageSize, pageParam, signal),
+    initialPageParam: null as number | null,
+    getNextPageParam: (lastPage) => lastPage.has_more
+      ? lastPage.next_before_position
+      : undefined,
+    staleTime: 30000,
+    retry: false,
+  });
+
+  const messages = query.data?.pages.slice().reverse().flatMap((page) => page.messages) ?? [];
+  return { ...query, turns: messagesToTurns(messages) };
+}

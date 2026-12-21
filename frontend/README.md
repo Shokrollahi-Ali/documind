@@ -70,7 +70,7 @@ All settings are server-only environment variables.
 
 - The document list refreshes every 3 seconds while any document on the page is still preparing, and pauses while the browser tab is hidden.
 - Pending questions and their loading state stay with their document when you switch documents. Only one question per document can be in progress at a time.
-- Each successful question and answer is saved by the backend. The current UI keeps displayed turns in workspace memory while you switch documents, but does not yet restore saved history after a reload. Deleting a document deletes its saved history.
+- Each successful question and answer is saved by the backend. Selecting a document loads its latest conversation turns, including source passages. Use **Load older messages** to read earlier turns. Saved history is restored after a reload. Deleting a document deletes its history.
 - The answer text from the model contains markers like `[chunk 3]`. The app turns them into numbered source buttons and drops any marker that has no matching source.
 - A 401 from any request returns the user to the sign-in screen with a message.
 

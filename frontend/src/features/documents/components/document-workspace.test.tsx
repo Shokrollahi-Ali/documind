@@ -2,10 +2,14 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { getDocumentHistory } from "../api/get-document-history";
+import type { ConversationMessage } from "../api/get-document-history";
 import { uploadDocument } from "../api/upload-document";
 import type { DocumentMetadata } from "../lib/document";
+import type { DocumentAnswer } from "../lib/document-answer";
 import DocumentWorkspace from "./document-workspace";
 
+vi.mock("../api/get-document-history", () => ({ getDocumentHistory: vi.fn() }));
 vi.mock("../api/upload-document", () => ({ uploadDocument: vi.fn() }));
 
 const document = {
@@ -21,8 +25,34 @@ function pageResponse(items = [document], offset = 0, hasMore = false) {
   return Response.json({ items, offset, limit: 10, has_more: hasMore });
 }
 
+const savedMessages = new Map<string, ConversationMessage[]>();
+
+function saveTurn(documentId: string, question: string, answer: DocumentAnswer) {
+  const messages = savedMessages.get(documentId) ?? [];
+  const position = messages.length + 1;
+  messages.push(
+    {
+      id: String(position), position, role: "user", content: question,
+      created_at: "2026-12-21T12:00:00Z", citations: [],
+    },
+    {
+      id: String(position + 1), position: position + 1, role: "assistant", content: answer.answer,
+      created_at: "2026-12-21T12:00:00Z", citations: answer.sources,
+    },
+  );
+  savedMessages.set(documentId, messages);
+}
+
 beforeEach(() => {
   vi.mocked(uploadDocument).mockReset();
+  savedMessages.clear();
+  vi.mocked(getDocumentHistory).mockReset();
+  vi.mocked(getDocumentHistory).mockImplementation(async (documentId) => ({
+    document_id: documentId,
+    messages: [...(savedMessages.get(documentId) ?? [])],
+    has_more: false,
+    next_before_position: null,
+  }));
   Object.defineProperties(HTMLDialogElement.prototype, {
     showModal: { configurable: true, value: function (this: HTMLDialogElement) { this.open = true; } },
     close: { configurable: true, value: function (this: HTMLDialogElement) { this.open = false; } },
@@ -347,18 +377,23 @@ describe("asking questions", () => {
 
   it("lets the user ask a question about a ready document", async () => {
     const user = userEvent.setup();
-    vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string) => Promise.resolve(
-      url === `/api/documents/${readyDocument.id}/answer`
-        ? Response.json(answer)
-        : pageResponse([readyDocument]),
-    )));
+    vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string, options?: RequestInit) => {
+      if (url === `/api/documents/${readyDocument.id}/answer`) {
+        const body = JSON.parse(String(options?.body));
+        saveTurn(readyDocument.id, body.question, answer);
+        return Promise.resolve(Response.json(answer));
+      }
+      return Promise.resolve(pageResponse([readyDocument]));
+    }));
     render(<DocumentWorkspace />);
     await user.click(await screen.findByRole("button", { name: "saved.pdf" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Ask" })).toBeEnabled());
 
     await user.type(screen.getByLabelText("Your question"), "What is the notice period?");
     await user.click(screen.getByRole("button", { name: "Ask" }));
 
     expect(await screen.findByRole("button", { name: "Source 1" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Ask" })).toBeEnabled());
     expect(screen.getByText("What is the notice period?")).toBeInTheDocument();
   });
 
@@ -391,11 +426,17 @@ describe("asking questions", () => {
   it("keeps separate conversations when switching between documents", async () => {
     const user = userEvent.setup();
     const otherDocument = { ...readyDocument, id: "other-id", original_filename: "other.pdf" };
-    vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string) => Promise.resolve(
-      url.endsWith("/answer") ? Response.json(answer) : pageResponse([readyDocument, otherDocument]),
-    )));
+    vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string, options?: RequestInit) => {
+      if (url.endsWith("/answer")) {
+        const body = JSON.parse(String(options?.body));
+        saveTurn(readyDocument.id, body.question, answer);
+        return Promise.resolve(Response.json(answer));
+      }
+      return Promise.resolve(pageResponse([readyDocument, otherDocument]));
+    }));
     render(<DocumentWorkspace />);
     await user.click(await screen.findByRole("button", { name: "saved.pdf" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Ask" })).toBeEnabled());
     await user.type(screen.getByLabelText("Your question"), "What is the notice period?");
     await user.click(screen.getByRole("button", { name: "Ask" }));
     await screen.findByRole("button", { name: "Source 1" });
@@ -404,6 +445,7 @@ describe("asking questions", () => {
 
     expect(screen.queryByRole("button", { name: "Source 1" })).not.toBeInTheDocument();
     expect(screen.getByText(/Ask anything about this document/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Ask" })).toBeEnabled());
 
     await user.click(screen.getByRole("button", { name: "saved.pdf" }));
     expect(screen.getByText("What is the notice period?")).toBeInTheDocument();
@@ -488,11 +530,17 @@ it("keeps an answer for its original document when it arrives after switching", 
   const secondDocument = { ...firstDocument, id: "other-id", original_filename: "other.pdf" };
   let finishAnswer!: (response: Response) => void;
   vi.stubGlobal("fetch", vi.fn().mockImplementation((url: string) => {
-    if (url.endsWith("/answer")) return new Promise<Response>((resolve) => { finishAnswer = resolve; });
+    if (url.endsWith("/answer")) return new Promise<Response>((resolve) => {
+      finishAnswer = (response) => {
+        saveTurn(firstDocument.id, "What is the notice period?", { answer: "Sixty days.", sources: [] });
+        resolve(response);
+      };
+    });
     return Promise.resolve(pageResponse([firstDocument, secondDocument]));
   }));
   render(<DocumentWorkspace />);
   await user.click(await screen.findByRole("button", { name: "saved.pdf" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Ask" })).toBeEnabled());
   await user.type(screen.getByLabelText("Your question"), "What is the notice period?");
   await user.click(screen.getByRole("button", { name: "Ask" }));
   const documentList = screen.getByRole("region", { name: "Your documents" });
@@ -500,7 +548,7 @@ it("keeps an answer for its original document when it arrives after switching", 
   expect(within(documentList).queryByRole("status", { name: "Generating answer for other.pdf" })).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "other.pdf" }));
   expect(within(documentList).getByRole("status", { name: "Generating answer for saved.pdf" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Ask" })).toBeEnabled();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Ask" })).toBeEnabled());
   await user.click(screen.getByRole("button", { name: "saved.pdf" }));
   expect(screen.getByRole("button", { name: "Asking…" })).toBeDisabled();
   expect(screen.getByLabelText("Your question")).toBeDisabled();
@@ -509,7 +557,7 @@ it("keeps an answer for its original document when it arrives after switching", 
   await act(async () => finishAnswer(Response.json({ answer: "Sixty days.", sources: [] })));
   expect(screen.queryByText("Sixty days.")).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "saved.pdf" }));
-  expect(screen.getByText("Sixty days.")).toBeInTheDocument();
+  expect(await screen.findByText("Sixty days.")).toBeInTheDocument();
   await waitFor(() => expect(within(documentList).queryByRole("status")).not.toBeInTheDocument());
   expect(screen.getByText("What is the notice period?")).toBeInTheDocument();
 });

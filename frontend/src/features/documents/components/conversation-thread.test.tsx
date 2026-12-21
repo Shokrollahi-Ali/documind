@@ -1,11 +1,12 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it } from "vitest";
 
-import type { ConversationTurn } from "../hooks/use-document-conversation";
+import type { ConversationTurn } from "../hooks/use-conversation-history";
 import ConversationThread from "./conversation-thread";
 
 const turns: ConversationTurn[] = [
   {
+    id: "first-turn",
     question: "What is the notice period?",
     answer: {
       answer: "Sixty days [chunk 1].",
@@ -13,6 +14,7 @@ const turns: ConversationTurn[] = [
     },
   },
   {
+    id: "second-turn",
     question: "Can I keep a pet?",
     answer: { answer: "The passages do not contain enough information.", sources: [] },
   },
@@ -49,4 +51,14 @@ it("keeps earlier answers visible while the next question is waiting", () => {
   expect(screen.getByText("What is the notice period?")).toBeInTheDocument();
   expect(screen.getByText("Another question?")).toBeInTheDocument();
   expect(screen.getByRole("status")).toBeInTheDocument();
+});
+
+it("keeps an open source attached to its answer when older turns are loaded", () => {
+  const { rerender } = render(<ConversationThread turns={[turns[0]]} />);
+  fireEvent.click(screen.getByRole("button", { name: "Source 1" }));
+  expect(screen.getByText("Sixty days notice.")).toBeInTheDocument();
+
+  rerender(<ConversationThread turns={[turns[1], turns[0]]} />);
+
+  expect(screen.getByText("Sixty days notice.")).toBeInTheDocument();
 });

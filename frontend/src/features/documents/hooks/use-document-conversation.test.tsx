@@ -3,12 +3,15 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 
-import { askDocument } from "../api/ask-document";
+import { AnswerConflictError, askDocument } from "../api/ask-document";
 import type { DocumentAnswer } from "../lib/document-answer";
-import { useConversationHistory } from "./use-conversation-history";
+import { getConversationHistoryQueryKey } from "./use-conversation-history";
 import { useDocumentConversation } from "./use-document-conversation";
 
-vi.mock("../api/ask-document", () => ({ askDocument: vi.fn() }));
+vi.mock("../api/ask-document", () => ({
+  askDocument: vi.fn(),
+  AnswerConflictError: class extends Error {},
+}));
 
 const documentId = "fdc6e6a9-4585-477e-b53a-2576edb7a0e1";
 const answer: DocumentAnswer = {
@@ -25,36 +28,35 @@ function createWrapper() {
 }
 
 function renderConversation() {
-  return renderHook(() => {
-    const history = useConversationHistory();
-    const conversation = useDocumentConversation(documentId, (turn) => history.addTurn(documentId, turn));
-    return { ...conversation, turns: history.getTurns(documentId) };
-  }, { wrapper: createWrapper() });
+  return renderHook(() => useDocumentConversation(documentId), { wrapper: createWrapper() });
 }
 
 beforeEach(() => {
   vi.mocked(askDocument).mockReset();
 });
 
-it("starts with no questions", () => {
+it("starts with no pending question", () => {
   const { result } = renderConversation();
 
-  expect(result.current.turns).toEqual([]);
   expect(result.current.isAsking).toBe(false);
   expect(result.current.errorMessage).toBeNull();
 });
 
-it("adds the question and its answer once the answer arrives", async () => {
+it("refreshes saved history after an answer arrives", async () => {
   vi.mocked(askDocument).mockResolvedValue(answer);
   const onAnswered = vi.fn();
-  const { result } = renderConversation();
+  const queryClient = new QueryClient();
+  const invalidateQueries = vi.spyOn(queryClient, "invalidateQueries");
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+  );
+  const { result } = renderHook(() => useDocumentConversation(documentId), { wrapper });
 
   act(() => result.current.askQuestion("What is the notice period?", onAnswered));
 
-  await waitFor(() => expect(result.current.turns).toHaveLength(1));
-  expect(result.current.turns[0]).toEqual({ question: "What is the notice period?", answer });
+  await waitFor(() => expect(onAnswered).toHaveBeenCalledTimes(1));
   expect(askDocument).toHaveBeenCalledWith(documentId, "What is the notice period?");
-  expect(onAnswered).toHaveBeenCalledTimes(1);
+  expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: getConversationHistoryQueryKey(documentId) });
 });
 
 it("reports the question that is waiting for an answer", async () => {
@@ -73,20 +75,29 @@ it("reports the question that is waiting for an answer", async () => {
   expect(result.current.pendingQuestion).toBeUndefined();
 });
 
-it("reports an error and keeps the earlier answers", async () => {
-  vi.mocked(askDocument)
-    .mockResolvedValueOnce(answer)
-    .mockRejectedValueOnce(new Error("Document is not ready for questions"));
+it("reports an answer error without calling the success callback", async () => {
+  vi.mocked(askDocument).mockRejectedValue(new Error("Document is not ready for questions"));
   const onAnswered = vi.fn();
   const { result } = renderConversation();
-  act(() => result.current.askQuestion("First question?", vi.fn()));
-  await waitFor(() => expect(result.current.turns).toHaveLength(1));
-
-  act(() => result.current.askQuestion("Second question?", onAnswered));
+  act(() => result.current.askQuestion("Question?", onAnswered));
 
   await waitFor(() => expect(result.current.errorMessage).toBe("Document is not ready for questions"));
-  expect(result.current.turns).toHaveLength(1);
   expect(onAnswered).not.toHaveBeenCalled();
+});
+
+it("refreshes saved history after a conflicting answer", async () => {
+  vi.mocked(askDocument).mockRejectedValue(new AnswerConflictError("Another answer was saved."));
+  const queryClient = new QueryClient();
+  const invalidateQueries = vi.spyOn(queryClient, "invalidateQueries");
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+  );
+  const { result } = renderHook(() => useDocumentConversation(documentId), { wrapper });
+
+  act(() => result.current.askQuestion("Question?", vi.fn()));
+
+  await waitFor(() => expect(result.current.errorMessage).toBe("Another answer was saved."));
+  expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: getConversationHistoryQueryKey(documentId) });
 });
 
 it("clears the error when another question is asked", async () => {
@@ -99,7 +110,7 @@ it("clears the error when another question is asked", async () => {
 
   act(() => result.current.askQuestion("Second question?", vi.fn()));
 
-  await waitFor(() => expect(result.current.turns).toHaveLength(1));
+  await waitFor(() => expect(result.current.isAsking).toBe(false));
   expect(result.current.errorMessage).toBeNull();
 });
 
@@ -120,12 +131,12 @@ it("restores a pending request and its eventual error after remounting", async (
   let rejectAnswer!: (error: Error) => void;
   vi.mocked(askDocument).mockImplementation(() => new Promise((_resolve, reject) => { rejectAnswer = reject; }));
   const wrapper = createWrapper();
-  const firstPanel = renderHook(() => useDocumentConversation(documentId, vi.fn()), { wrapper });
+  const firstPanel = renderHook(() => useDocumentConversation(documentId), { wrapper });
   act(() => firstPanel.result.current.askQuestion("Pending question?", vi.fn()));
   await waitFor(() => expect(firstPanel.result.current.isAsking).toBe(true));
   firstPanel.unmount();
 
-  const nextPanel = renderHook(() => useDocumentConversation(documentId, vi.fn()), { wrapper });
+  const nextPanel = renderHook(() => useDocumentConversation(documentId), { wrapper });
   expect(nextPanel.result.current.isAsking).toBe(true);
   expect(nextPanel.result.current.pendingQuestion).toBe("Pending question?");
   act(() => nextPanel.result.current.askQuestion("Duplicate?", vi.fn()));

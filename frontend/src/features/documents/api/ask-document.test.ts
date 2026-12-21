@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 
 import { SessionExpiredError } from "@/lib/client/session-expired";
-import { askDocument } from "./ask-document";
+import { AnswerConflictError, askDocument } from "./ask-document";
 
 const documentId = "fdc6e6a9-4585-477e-b53a-2576edb7a0e1";
 const answer = {
@@ -29,6 +29,13 @@ it("shows the message sent by the backend", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(body, { status: 409 })));
 
   await expect(askDocument(documentId, "Question?")).rejects.toThrow("Document is not ready for questions");
+});
+
+it("identifies a conflict so saved history can be refreshed", async () => {
+  const body = { detail: "Another answer was saved. Refresh the conversation before asking again." };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(body, { status: 409 })));
+
+  await expect(askDocument(documentId, "Question?")).rejects.toBeInstanceOf(AnswerConflictError);
 });
 
 it("uses a general message when the backend message is not text", async () => {

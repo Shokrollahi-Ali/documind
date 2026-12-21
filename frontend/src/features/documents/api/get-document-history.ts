@@ -52,6 +52,35 @@ function isConversationPage(value: unknown): value is ConversationPage {
       (Number.isSafeInteger(page.next_before_position) && Number(page.next_before_position) > 0));
 }
 
+function hasCompleteTurns(messages: ConversationMessage[]): boolean {
+  if (messages.length % 2 !== 0) return false;
+
+  for (let index = 0; index < messages.length; index += 2) {
+    const question = messages[index];
+    const answer = messages[index + 1];
+    if (
+      question.role !== "user" || question.citations.length > 0 ||
+      answer.role !== "assistant" || answer.position !== question.position + 1 ||
+      (index > 0 && question.position !== messages[index - 1].position + 1)
+    ) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function hasValidPagination(page: ConversationPage, limit: number, beforePosition: number | null): boolean {
+  if (page.messages.length > limit || !hasCompleteTurns(page.messages)) return false;
+  if (beforePosition !== null && page.messages.some((message) => message.position >= beforePosition)) {
+    return false;
+  }
+  if (!page.has_more) return page.next_before_position === null;
+
+  return page.messages.length === limit &&
+    page.next_before_position === page.messages[0].position;
+}
+
 export async function getDocumentHistory(
   documentId: string,
   limit: number,
@@ -69,7 +98,8 @@ export async function getDocumentHistory(
   if (!response.ok) throw new Error("Could not load this conversation. Please try again.");
 
   const page: unknown = await response.json().catch(() => null);
-  if (!isConversationPage(page) || page.document_id !== documentId || page.messages.length > limit) {
+  if (!isConversationPage(page) || page.document_id !== documentId ||
+    !hasValidPagination(page, limit, beforePosition)) {
     throw new Error("The document service returned an unexpected response.");
   }
   return page;

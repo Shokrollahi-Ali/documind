@@ -1,4 +1,4 @@
-import type { ConversationTurn } from "../hooks/use-document-conversation";
+import type { ConversationTurn } from "../hooks/use-conversation-history";
 import AnswerView from "./answer-view";
 
 function QuestionBubble({ question }: { question: string }) {
@@ -20,8 +20,8 @@ export default function ConversationThread({ turns, pendingQuestion }: {
           Ask anything about this document. Answers come only from its text, with the pages they came from.
         </p>
       )}
-      {turns.map((turn, index) => (
-        <div key={index} className="flex flex-col gap-2">
+      {turns.map((turn) => (
+        <div key={turn.id} className="flex flex-col gap-2">
           <QuestionBubble question={turn.question} />
           <AnswerView answer={turn.answer} />
         </div>
