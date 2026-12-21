@@ -57,3 +57,38 @@ docker compose stop
 Named volumes retain PostgreSQL, Redis, and LocalStack data. Do not use `docker compose down --volumes` unless you intend to delete that data.
 
 Long-running services use `restart: unless-stopped`. Docker must itself start on boot; explicitly stopped containers stay stopped. Compose dependency checks apply during Compose startup, not Docker daemon restart, and restart policies do not restart a container merely because its health check fails.
+
+## Document conversation history
+
+Each document has one conversation. `POST /documents/{document_id}/answer` saves the original question, answer, and source citations together after a successful response is generated. Failed requests save no partial turn. The response format remains unchanged.
+
+For follow-up questions, the backend uses the most recent 10 question-and-answer pairs to resolve references such as "it" before retrieving document passages. Set `DOCUMIND_CONVERSATION_HISTORY_MAX_TURNS` in `backend/.env` to change this window (1–50). The complete history stays in PostgreSQL. Prior messages help interpret the question; retrieved passages remain the evidence for the answer. Follow-ups use an additional model request to resolve the question.
+
+`GET /documents/{document_id}/history` returns messages and their citations in chronological order. It accepts `limit` (1–100, default 50) and `before_position` for older messages. Use `next_before_position` when `has_more` is true. A document with no messages returns an empty history. Both endpoints require the document owner's session. Deleting the document deletes its history.
+
+If two requests generate answers from the same history, only one turn is saved; the other receives HTTP 409. Reload history before retrying. Database connections are released during model requests.
+
+This backend milestone supports follow-ups through the existing question form. Loading saved history into the frontend after a page reload is a separate milestone.
+
+### Backend checks
+
+Run lint, formatting, types, and unit tests from `backend`:
+
+```bash
+.venv/bin/ruff check .
+.venv/bin/ruff format --check .
+.venv/bin/mypy
+.venv/bin/pytest -m "not integration"
+```
+
+Integration tests read `backend/.env.test`; explicit environment variables take precedence. The configuration must select the test environment, `documind_test` database, and `documind-documents-test` bucket. Start test services from the repository root, then apply migrations using the test configuration:
+
+```bash
+docker compose -f compose.test.yml up -d --wait --wait-timeout 180
+cd backend
+set -a
+source .env.test
+set +a
+.venv/bin/alembic upgrade head
+.venv/bin/pytest -m integration
+```

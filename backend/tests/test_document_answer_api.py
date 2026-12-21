@@ -14,6 +14,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from documind.api.dependencies import get_answer_model, get_current_user, get_embeddings
+from documind.conversations.messages import ConversationChangedError
 from documind.core.config import Settings
 from documind.db.session import get_database_session, get_database_session_factory
 from documind.documents.answer_generation import AnswerGenerationError, AnswerRefusedError
@@ -78,7 +79,9 @@ def test_answer_returns_citations_and_passes_authenticated_scope(
             )
         ],
     )
-    with patch("documind.api.document_answer.answer_document", return_value=expected) as service:
+    with patch(
+        "documind.api.document_answer.answer_conversation", return_value=expected
+    ) as service:
         response = client.post(
             f"/documents/{document_id}/answer",
             json={"question": "  What is the refund policy?  "},
@@ -93,12 +96,13 @@ def test_answer_returns_citations_and_passes_authenticated_scope(
         embeddings=embeddings,
         model=answer_model,
         limit=3,
+        history_max_turns=10,
     )
 
 
 def test_insufficient_context_is_a_successful_response(client: TestClient) -> None:
     expected = DocumentAnswerResponse(answer="Insufficient evidence.", sources=[])
-    with patch("documind.api.document_answer.answer_document", return_value=expected):
+    with patch("documind.api.document_answer.answer_conversation", return_value=expected):
         response = client.post(f"/documents/{uuid4()}/answer", json={"question": "Question"})
     assert response.status_code == 200
     assert response.json() == expected.model_dump()
@@ -118,7 +122,7 @@ def test_insufficient_context_is_a_successful_response(client: TestClient) -> No
     ],
 )
 def test_invalid_request_does_not_call_answer(client: TestClient, body: dict[str, object]) -> None:
-    with patch("documind.api.document_answer.answer_document") as answer_service:
+    with patch("documind.api.document_answer.answer_conversation") as answer_service:
         response = client.post(f"/documents/{uuid4()}/answer", json=body)
 
     assert response.status_code == 422
@@ -126,7 +130,7 @@ def test_invalid_request_does_not_call_answer(client: TestClient, body: dict[str
 
 
 def test_invalid_document_id_does_not_call_answer(client: TestClient) -> None:
-    with patch("documind.api.document_answer.answer_document") as answer_service:
+    with patch("documind.api.document_answer.answer_conversation") as answer_service:
         response = client.post("/documents/not-a-uuid/answer", json={"question": "Question"})
 
     assert response.status_code == 422
@@ -137,6 +141,11 @@ def test_invalid_document_id_does_not_call_answer(client: TestClient) -> None:
     ("error", "expected_status", "expected_detail"),
     [
         (DocumentNotFoundError("private"), 404, "Document not found"),
+        (
+            ConversationChangedError("private"),
+            409,
+            "Another answer was saved. Refresh the conversation before asking again.",
+        ),
         (AnswerGenerationError("private"), 502, "A valid answer could not be generated"),
         (InvalidAnswerCitationError("private"), 502, "A valid answer could not be generated"),
         (AnswerRefusedError("private"), 422, "The model declined to answer this question"),
@@ -168,7 +177,9 @@ def test_invalid_document_id_does_not_call_answer(client: TestClient) -> None:
 def test_service_errors_return_safe_responses(
     client: TestClient, error: Exception, expected_status: int, expected_detail: str
 ) -> None:
-    with patch("documind.api.document_answer.answer_document", side_effect=error) as answer_service:
+    with patch(
+        "documind.api.document_answer.answer_conversation", side_effect=error
+    ) as answer_service:
         response = client.post(f"/documents/{uuid4()}/answer", json={"question": "Question"})
 
     assert response.status_code == expected_status
@@ -188,7 +199,7 @@ def test_answer_requires_authentication(client: TestClient, authentication: str)
 
     with (
         patch("documind.api.dependencies.get_session_user", return_value=None) as lookup,
-        patch("documind.api.document_answer.answer_document") as answer_service,
+        patch("documind.api.document_answer.answer_conversation") as answer_service,
     ):
         if authentication == "database-error":
             lookup.side_effect = SQLAlchemyError("private")
@@ -208,7 +219,7 @@ def test_answer_requires_authentication(client: TestClient, authentication: str)
 def test_missing_embedding_configuration_disables_answer(client: TestClient) -> None:
     application = cast(FastAPI, client.app)
     application.dependency_overrides.pop(get_embeddings)
-    with patch("documind.api.document_answer.answer_document") as answer_service:
+    with patch("documind.api.document_answer.answer_conversation") as answer_service:
         response = client.post(f"/documents/{uuid4()}/answer", json={"question": "Question"})
 
     assert response.status_code == 503
@@ -219,7 +230,7 @@ def test_missing_embedding_configuration_disables_answer(client: TestClient) -> 
 def test_missing_answer_configuration_disables_answers(client: TestClient) -> None:
     application = cast(FastAPI, client.app)
     application.dependency_overrides.pop(get_answer_model)
-    with patch("documind.api.document_answer.answer_document") as service:
+    with patch("documind.api.document_answer.answer_conversation") as service:
         response = client.post(f"/documents/{uuid4()}/answer", json={"question": "Question"})
     assert response.status_code == 503
     assert response.json() == {"detail": "Document answer generation is unavailable"}
@@ -228,7 +239,7 @@ def test_missing_answer_configuration_disables_answers(client: TestClient) -> No
 
 def test_accepts_maximum_question_length(client: TestClient) -> None:
     with patch(
-        "documind.api.document_answer.answer_document",
+        "documind.api.document_answer.answer_conversation",
         return_value=DocumentAnswerResponse(answer="Insufficient evidence.", sources=[]),
     ) as service:
         response = client.post(f"/documents/{uuid4()}/answer", json={"question": "x" * 2000})

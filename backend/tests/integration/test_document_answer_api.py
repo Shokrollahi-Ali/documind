@@ -1,3 +1,4 @@
+import asyncio
 import json
 from typing import cast
 from unittest.mock import AsyncMock, MagicMock
@@ -8,14 +9,21 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from langchain_core.embeddings import Embeddings
 from langchain_openai import ChatOpenAI
-from sqlalchemy import Engine, delete
+from sqlalchemy import Engine, delete, func, select
 from sqlalchemy.orm import Session
 
 from documind.api.dependencies import get_answer_model, get_embeddings
+from documind.conversations.messages import ConversationChangedError, append_conversation_turn
+from documind.conversations.questions import StandaloneQuestion
+from documind.core.config import Settings
+from documind.db.session import create_database_engine, create_session_factory
 from documind.documents.answer_generation import GeneratedAnswer
 from documind.documents.answers import INSUFFICIENT_CONTEXT_ANSWER
+from documind.models.conversation_citation import ConversationCitation
+from documind.models.conversation_message import ConversationMessage
 from documind.models.document import Document, DocumentStatus
 from documind.models.document_chunk import DocumentChunk
+from documind.schemas.document_answer import DocumentAnswerResponse, DocumentAnswerSource
 
 pytestmark = pytest.mark.integration
 
@@ -209,3 +217,158 @@ def test_citation_to_unretrieved_stored_chunk_is_rejected(
     response = answer_client.post(f"/documents/{document_id}/answer", json={"question": "Question"})
     assert response.status_code == 502
     assert response.json() == {"detail": "A valid answer could not be generated"}
+
+
+def test_follow_up_retrieves_using_history_and_preserves_original_question(
+    answer_client: TestClient,
+    document_id: UUID,
+    answer_model: MagicMock,
+    embeddings: MagicMock,
+) -> None:
+    first = answer_client.post(
+        f"/documents/{document_id}/answer", json={"question": "Describe the policy"}
+    )
+    assert first.status_code == 200
+    invocation = answer_model.with_structured_output.return_value.ainvoke
+    invocation.side_effect = [
+        StandaloneQuestion(question="When does the policy apply?"),
+        GeneratedAnswer(
+            answer="Passage 1 [chunk 1].", has_supporting_context=True, cited_chunk_indexes=[1]
+        ),
+    ]
+    second = answer_client.post(
+        f"/documents/{document_id}/answer", json={"question": "When does it apply?"}
+    )
+    assert second.status_code == 200, second.text
+    assert embeddings.aembed_query.call_args.args[0] == "When does the policy apply?"
+    rewrite_context = json.loads(invocation.call_args_list[1].args[0][1].content)
+    assert [message["role"] for message in rewrite_context["conversation"]] == ["user", "assistant"]
+    assert rewrite_context["conversation"][0]["content"] == "Describe the policy"
+    history = answer_client.get(f"/documents/{document_id}/history").json()
+    assert [message["position"] for message in history["messages"]] == [1, 2, 3, 4]
+    assert history["messages"][2]["content"] == "When does it apply?"
+    assert history["messages"][3]["citations"] == [
+        {"chunk_index": 1, "page_number": 2, "text": "Passage 1"}
+    ]
+    page = answer_client.get(f"/documents/{document_id}/history?limit=2").json()
+    assert [message["position"] for message in page["messages"]] == [3, 4]
+    assert page["has_more"] is True
+    older = answer_client.get(
+        f"/documents/{document_id}/history?limit=2&before_position={page['next_before_position']}"
+    ).json()
+    assert [message["position"] for message in older["messages"]] == [1, 2]
+    assert older["has_more"] is False
+
+
+def test_history_is_private_and_empty_for_a_new_document(
+    answer_client: TestClient,
+    other_authenticated_client: TestClient,
+    document_id: UUID,
+) -> None:
+    history = answer_client.get(f"/documents/{document_id}/history")
+    assert history.status_code == 200
+    assert history.json()["messages"] == []
+    for target in [document_id, uuid4()]:
+        response = other_authenticated_client.get(f"/documents/{target}/history")
+        assert response.status_code == 404
+
+
+def test_invalid_answer_leaves_no_messages(
+    answer_client: TestClient,
+    document_id: UUID,
+    answer_model: MagicMock,
+) -> None:
+    answer_model.with_structured_output.return_value.ainvoke.return_value = GeneratedAnswer(
+        answer="Invented [chunk 99].",
+        has_supporting_context=True,
+        cited_chunk_indexes=[99],
+    )
+    response = answer_client.post(f"/documents/{document_id}/answer", json={"question": "Question"})
+    assert response.status_code == 502
+    assert answer_client.get(f"/documents/{document_id}/history").json()["messages"] == []
+
+
+def test_document_deletion_cascades_to_history_and_citations(
+    answer_client: TestClient,
+    document_id: UUID,
+    integration_database_engine: Engine,
+) -> None:
+    response = answer_client.post(f"/documents/{document_id}/answer", json={"question": "Question"})
+    assert response.status_code == 200
+    with Session(integration_database_engine) as session:
+        message_ids = list(
+            session.scalars(
+                select(ConversationMessage.id).where(ConversationMessage.document_id == document_id)
+            )
+        )
+        assert len(message_ids) == 2
+        assert (
+            session.scalar(
+                select(func.count())
+                .select_from(ConversationCitation)
+                .where(ConversationCitation.message_id.in_(message_ids))
+            )
+            == 1
+        )
+        session.execute(delete(Document).where(Document.id == document_id))
+        session.commit()
+        assert (
+            session.scalar(
+                select(func.count())
+                .select_from(ConversationMessage)
+                .where(ConversationMessage.document_id == document_id)
+            )
+            == 0
+        )
+        assert (
+            session.scalar(
+                select(func.count())
+                .select_from(ConversationCitation)
+                .where(ConversationCitation.message_id.in_(message_ids))
+            )
+            == 0
+        )
+
+
+def test_simultaneous_replies_save_only_one_complete_turn(
+    answer_client: TestClient,
+    document_id: UUID,
+    integration_settings: Settings,
+) -> None:
+    owner_id = UUID(answer_client.get("/auth/me").json()["id"])
+    answer = DocumentAnswerResponse(
+        answer="Supported [chunk 1].",
+        sources=[
+            DocumentAnswerSource(
+                document_id=document_id, chunk_index=1, page_number=2, text="Passage 1"
+            )
+        ],
+    )
+
+    async def save_competing_replies() -> list[bool | BaseException]:
+        engine = create_database_engine(integration_settings)
+        factory = create_session_factory(engine)
+
+        async def save_reply() -> bool:
+            async with factory() as session:
+                return await append_conversation_turn(
+                    session,
+                    document_id,
+                    owner_id,
+                    "Question",
+                    answer,
+                    0,
+                )
+
+        try:
+            outcomes = await asyncio.gather(save_reply(), save_reply(), return_exceptions=True)
+            return list(outcomes)
+        finally:
+            await engine.dispose()
+
+    outcomes = asyncio.run(save_competing_replies())
+    assert outcomes.count(True) == 1
+    assert sum(isinstance(outcome, ConversationChangedError) for outcome in outcomes) == 1
+    history = answer_client.get(f"/documents/{document_id}/history").json()
+    assert [message["position"] for message in history["messages"]] == [1, 2]
+    assert len(history["messages"][1]["citations"]) == 1

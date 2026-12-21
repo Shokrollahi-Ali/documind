@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
 @pytest.fixture(scope="session")
 def integration_settings() -> Settings:
-    settings = Settings(_env_file=None)
+    settings = Settings(_env_file=".env.test")
     database_url = make_url(settings.database_url.get_secret_value())
 
     if settings.environment != "test":

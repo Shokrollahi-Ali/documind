@@ -16,6 +16,8 @@ from documind.api.dependencies import (
     get_settings,
 )
 from documind.api.routes import DOCUMENT_ANSWER
+from documind.conversations.answers import answer_conversation
+from documind.conversations.messages import ConversationChangedError
 from documind.core.config import Settings
 from documind.db.session import get_database_session_factory
 from documind.documents.answer_generation import (
@@ -23,7 +25,6 @@ from documind.documents.answer_generation import (
     AnswerRefusedError,
 )
 from documind.documents.answer_sources import InvalidAnswerCitationError
-from documind.documents.answers import answer_document
 from documind.documents.search import DocumentNotFoundError, DocumentNotReadyError
 from documind.models.user import User
 from documind.schemas.document_answer import (
@@ -50,7 +51,7 @@ async def answer_document_question(
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> DocumentAnswerResponse:
     try:
-        return await answer_document(
+        return await answer_conversation(
             session_factory=session_factory,
             document_id=document_id,
             owner_id=user.id,
@@ -58,6 +59,7 @@ async def answer_document_question(
             embeddings=embeddings,
             model=model,
             limit=settings.retrieval_top_k,
+            history_max_turns=settings.conversation_history_max_turns,
         )
     except DocumentNotFoundError as error:
         raise HTTPException(
@@ -68,6 +70,11 @@ async def answer_document_question(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Document is not ready for questions",
+        ) from error
+    except ConversationChangedError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Another answer was saved. Refresh the conversation before asking again.",
         ) from error
     except AnswerRefusedError as error:
         raise HTTPException(

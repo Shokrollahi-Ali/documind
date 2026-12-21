@@ -134,3 +134,14 @@ def test_rejects_non_positive_dispatch_interval(interval: float) -> None:
 def test_reads_dispatch_interval_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DOCUMIND_PROCESSING_DISPATCH_INTERVAL_SECONDS", "2.5")
     assert Settings(_env_file=None).processing_dispatch_interval_seconds == 2.5
+
+
+@pytest.mark.parametrize("turns", [0, -1, 51])
+def test_rejects_invalid_conversation_history_limit(turns: int) -> None:
+    with pytest.raises(ValidationError, match="conversation_history_max_turns"):
+        Settings(_env_file=None, conversation_history_max_turns=turns)
+
+
+def test_reads_conversation_history_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DOCUMIND_CONVERSATION_HISTORY_MAX_TURNS", "3")
+    assert Settings(_env_file=None).conversation_history_max_turns == 3
