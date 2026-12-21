@@ -57,6 +57,7 @@ def test_allows_aws_endpoint_and_credential_lookup() -> None:
     assert arguments["endpoint_url"] is None
     assert arguments["aws_access_key_id"] is None
     assert arguments["aws_secret_access_key"] is None
+    assert arguments["config"].s3 == {"addressing_style": "virtual"}
 
 
 @pytest.mark.parametrize(

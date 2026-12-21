@@ -58,6 +58,21 @@ Named volumes retain PostgreSQL, Redis, and LocalStack data. Do not use `docker 
 
 Long-running services use `restart: unless-stopped`. Docker must itself start on boot; explicitly stopped containers stay stopped. Compose dependency checks apply during Compose startup, not Docker daemon restart, and restart policies do not restart a container merely because its health check fails.
 
+## Production configuration
+
+With `DOCUMIND_ENVIRONMENT=production`, the backend refuses to start unless:
+
+- `DOCUMIND_DATABASE_URL` points to a production database, not the local default.
+- `DOCUMIND_RATE_LIMIT_STORAGE_URL` points to a shared Redis, so every API container uses the same counters.
+- `DOCUMIND_OPENAI_API_KEY` and `DOCUMIND_ANSWER_MODEL` are set.
+- `DOCUMIND_S3_ENDPOINT_URL`, `DOCUMIND_S3_ACCESS_KEY_ID`, and `DOCUMIND_S3_SECRET_ACCESS_KEY` are not set. Containers reach S3 through their IAM role.
+
+The frontend requires `DOCUMIND_APP_ORIGIN` in production.
+
+All services write JSON logs to standard output. API log lines include a `request_id`, which is also returned in the `X-Request-ID` response header.
+
+Questions, uploads, and sign-in attempts are rate limited. Defaults are set in `backend/.env.example` and can be changed with `DOCUMIND_QUESTION_RATE_LIMIT`, `DOCUMIND_UPLOAD_RATE_LIMIT`, and `DOCUMIND_LOGIN_RATE_LIMIT`. A request over the limit returns 429 with a `Retry-After` header.
+
 ## Document conversation history
 
 Each document has one conversation. `POST /documents/{document_id}/answer` saves the original question, answer, and source citations together after a successful response is generated. Failed requests save no partial turn. The response format remains unchanged.

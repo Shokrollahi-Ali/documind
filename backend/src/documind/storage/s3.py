@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, BinaryIO, cast
+from typing import TYPE_CHECKING, BinaryIO, Literal, cast
 
 import boto3
 from botocore.config import Config
@@ -11,6 +11,12 @@ from documind.core.config import Settings
 
 if TYPE_CHECKING:
     from mypy_boto3_s3 import S3Client
+
+
+def get_addressing_style(endpoint_url: str | None) -> Literal["virtual", "path"]:
+    if endpoint_url is None:
+        return "virtual"
+    return "path"
 
 
 def create_s3_client(settings: Settings) -> S3Client:
@@ -35,7 +41,7 @@ def create_s3_client(settings: Settings) -> S3Client:
         retries={"mode": "standard", "total_max_attempts": 3},
         connect_timeout=5,
         read_timeout=30,
-        s3={"addressing_style": "path"},
+        s3={"addressing_style": get_addressing_style(endpoint_url)},
     )
 
     return boto3.client(

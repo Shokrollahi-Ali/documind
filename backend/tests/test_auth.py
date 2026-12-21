@@ -162,6 +162,8 @@ def test_login_returns_public_user_and_configured_cookie(
         environment=environment,
         database_url="postgresql+psycopg://app:test-password@db.internal/documind",
         rate_limit_storage_url="redis://cache.internal:6379/1",
+        openai_api_key="test-openai-key",
+        answer_model="test-answer-model",
         session_cookie_name="custom_session",
         session_lifetime_seconds=1800,
     )
@@ -337,6 +339,8 @@ def test_logout_clears_configured_cookie(
         environment=environment,
         database_url="postgresql+psycopg://app:test-password@db.internal/documind",
         rate_limit_storage_url="redis://cache.internal:6379/1",
+        openai_api_key="test-openai-key",
+        answer_model="test-answer-model",
         session_cookie_name="custom_session",
     )
     application = cast(FastAPI, client.app)

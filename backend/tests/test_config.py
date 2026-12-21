@@ -5,6 +5,8 @@ from documind.core.config import Settings
 
 PRODUCTION_DATABASE_URL = "postgresql+psycopg://documind:production-secret@db.internal/documind"
 PRODUCTION_RATE_LIMIT_STORAGE_URL = "redis://cache.internal:6379/1"
+PRODUCTION_OPENAI_API_KEY = "test-openai-key"
+PRODUCTION_ANSWER_MODEL = "test-answer-model"
 
 
 @pytest.mark.parametrize("timeout", [0, -1])
@@ -59,6 +61,8 @@ def test_accepts_explicit_database_url_in_production() -> None:
         environment="production",
         database_url=PRODUCTION_DATABASE_URL,
         rate_limit_storage_url=PRODUCTION_RATE_LIMIT_STORAGE_URL,
+        openai_api_key=PRODUCTION_OPENAI_API_KEY,
+        answer_model=PRODUCTION_ANSWER_MODEL,
     )
 
     assert settings.database_url.get_secret_value() == PRODUCTION_DATABASE_URL
@@ -182,3 +186,62 @@ def test_rejects_invalid_rate_limit(field_name: str, monkeypatch: pytest.MonkeyP
 
     with pytest.raises(ValidationError, match=field_name):
         Settings(_env_file=None)
+
+
+@pytest.mark.parametrize(
+    ("variable_name", "value", "message"),
+    [
+        ("DOCUMIND_S3_ENDPOINT_URL", "http://localstack:4566", "DOCUMIND_S3_ENDPOINT_URL must not"),
+        ("DOCUMIND_S3_ACCESS_KEY_ID", "test-key", "use the container's IAM role"),
+        ("DOCUMIND_S3_SECRET_ACCESS_KEY", "test-secret", "use the container's IAM role"),
+    ],
+)
+def test_rejects_local_storage_settings_in_production(
+    monkeypatch: pytest.MonkeyPatch,
+    variable_name: str,
+    value: str,
+    message: str,
+) -> None:
+    monkeypatch.setenv(variable_name, value)
+
+    with pytest.raises(ValidationError, match=message):
+        Settings(
+            _env_file=None,
+            environment="production",
+            database_url=PRODUCTION_DATABASE_URL,
+            rate_limit_storage_url=PRODUCTION_RATE_LIMIT_STORAGE_URL,
+        )
+
+
+def test_allows_local_storage_settings_outside_production(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DOCUMIND_S3_ENDPOINT_URL", "http://localstack:4566")
+    monkeypatch.setenv("DOCUMIND_S3_ACCESS_KEY_ID", "test-key")
+    monkeypatch.setenv("DOCUMIND_S3_SECRET_ACCESS_KEY", "test-secret")
+
+    settings = Settings(_env_file=None, environment="development")
+
+    assert str(settings.s3_endpoint_url) == "http://localstack:4566/"
+
+
+@pytest.mark.parametrize(
+    ("openai_api_key", "answer_model", "message"),
+    [
+        (None, PRODUCTION_ANSWER_MODEL, "DOCUMIND_OPENAI_API_KEY must be set"),
+        ("   ", PRODUCTION_ANSWER_MODEL, "DOCUMIND_OPENAI_API_KEY must be set"),
+        (PRODUCTION_OPENAI_API_KEY, None, "DOCUMIND_ANSWER_MODEL must be set"),
+    ],
+)
+def test_requires_answer_configuration_in_production(
+    openai_api_key: str | None,
+    answer_model: str | None,
+    message: str,
+) -> None:
+    with pytest.raises(ValidationError, match=message):
+        Settings(
+            _env_file=None,
+            environment="production",
+            database_url=PRODUCTION_DATABASE_URL,
+            rate_limit_storage_url=PRODUCTION_RATE_LIMIT_STORAGE_URL,
+            openai_api_key=openai_api_key,
+            answer_model=answer_model,
+        )

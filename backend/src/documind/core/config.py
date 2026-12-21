@@ -77,6 +77,39 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
+    def reject_local_storage_settings_in_production(self) -> Self:
+        if self.environment != "production":
+            return self
+
+        if self.s3_endpoint_url is not None:
+            raise ValueError(
+                "DOCUMIND_S3_ENDPOINT_URL must not be set when DOCUMIND_ENVIRONMENT is production"
+            )
+
+        if self.s3_access_key_id is not None or self.s3_secret_access_key is not None:
+            raise ValueError(
+                "DOCUMIND_S3_ACCESS_KEY_ID and DOCUMIND_S3_SECRET_ACCESS_KEY must not be set "
+                "when DOCUMIND_ENVIRONMENT is production; use the container's IAM role"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def require_answer_configuration_in_production(self) -> Self:
+        if self.environment != "production":
+            return self
+
+        if self.openai_api_key is None or not self.openai_api_key.get_secret_value().strip():
+            raise ValueError(
+                "DOCUMIND_OPENAI_API_KEY must be set when DOCUMIND_ENVIRONMENT is production"
+            )
+
+        if self.answer_model is None:
+            raise ValueError(
+                "DOCUMIND_ANSWER_MODEL must be set when DOCUMIND_ENVIRONMENT is production"
+            )
+        return self
+
+    @model_validator(mode="after")
     def validate_chunk_overlap(self) -> Self:
         if self.chunk_overlap_chars >= self.chunk_size_chars:
             raise ValueError("Chunk overlap must be smaller than chunk size")
