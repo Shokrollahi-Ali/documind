@@ -3,6 +3,7 @@ import logging
 from collections.abc import Iterator
 
 import pytest
+from asgi_correlation_id import correlation_id
 
 from documind.core.logging_config import configure_api_logging, configure_logging
 
@@ -93,3 +94,25 @@ def test_uvicorn_logs_use_the_json_format(capsys: pytest.CaptureFixture[str]) ->
     assert log_line["logger"] == "uvicorn.access"
     assert log_line["message"] == '127.0.0.1:5000 - "GET /health HTTP/1.1" 200'
     assert "color_message" not in log_line
+
+
+def test_api_logs_include_the_current_request_id(capsys: pytest.CaptureFixture[str]) -> None:
+    configure_api_logging("INFO")
+
+    token = correlation_id.set("7f0c6a3e9b2d4f1a8c5e6d7b8a9f0e1d")
+    try:
+        logging.getLogger("documind.test").info("Answering question")
+    finally:
+        correlation_id.reset(token)
+
+    [log_line] = read_log_lines(capsys)
+    assert log_line["request_id"] == "7f0c6a3e9b2d4f1a8c5e6d7b8a9f0e1d"
+
+
+def test_logs_outside_the_api_have_no_request_id(capsys: pytest.CaptureFixture[str]) -> None:
+    configure_logging("INFO")
+
+    logging.getLogger("documind.test").info("Dispatched 3 documents")
+
+    [log_line] = read_log_lines(capsys)
+    assert "request_id" not in log_line

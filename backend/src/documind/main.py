@@ -2,6 +2,7 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager, closing
 
 import httpx
+from asgi_correlation_id import CorrelationIdMiddleware
 from fastapi import FastAPI
 
 from documind.api.request_size import MULTIPART_OVERHEAD_BYTES, MaxBodySizeMiddleware
@@ -63,6 +64,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         MaxBodySizeMiddleware,
         max_body_size=config.max_upload_size_bytes + MULTIPART_OVERHEAD_BYTES,
     )
+    app.add_middleware(CorrelationIdMiddleware)
     return app
 
 

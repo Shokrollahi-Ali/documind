@@ -1,6 +1,7 @@
 import logging
 import sys
 
+from asgi_correlation_id import CorrelationIdFilter
 from pythonjsonlogger.core import RESERVED_ATTRS
 from pythonjsonlogger.json import JsonFormatter
 
@@ -12,7 +13,7 @@ def create_json_formatter() -> JsonFormatter:
         "{levelname}{name}{message}",
         style="{",
         timestamp="time",
-        rename_fields={"levelname": "level", "name": "logger"},
+        rename_fields={"levelname": "level", "name": "logger", "correlation_id": "request_id"},
         reserved_attrs=EXCLUDED_LOG_FIELDS,
     )
 
@@ -30,6 +31,12 @@ def send_uvicorn_logs_to_root_logger() -> None:
         uvicorn_logger.propagate = True
 
 
+def add_request_id_to_logs() -> None:
+    for handler in logging.getLogger().handlers:
+        handler.addFilter(CorrelationIdFilter())
+
+
 def configure_api_logging(log_level: str) -> None:
     configure_logging(log_level)
     send_uvicorn_logs_to_root_logger()
+    add_request_id_to_logs()
