@@ -63,3 +63,15 @@ variable "log_retention_days" {
   type        = number
   default     = 180
 }
+
+variable "answer_model" {
+  description = "OpenAI model used to answer questions."
+  type        = string
+  default     = "gpt-5.6-terra"
+}
+
+variable "domain_name" {
+  description = "Public domain name that points to the server's fixed IP."
+  type        = string
+  default     = "ali-documind.duckdns.org"
+}

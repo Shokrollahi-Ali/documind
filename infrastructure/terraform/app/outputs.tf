@@ -27,3 +27,8 @@ output "log_group_name" {
   description = "CloudWatch log group for every application container."
   value       = aws_cloudwatch_log_group.application.name
 }
+
+output "settings_path" {
+  description = "Parameter Store path that holds every application setting."
+  value       = local.parameter_path
+}

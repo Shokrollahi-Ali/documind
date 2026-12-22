@@ -1,0 +1,147 @@
+name: documind
+
+x-logging: &logging
+  driver: awslogs
+  options:
+    awslogs-region: ${AWS_REGION:?Set AWS_REGION}
+    awslogs-group: ${DOCUMIND_LOG_GROUP:?Set DOCUMIND_LOG_GROUP}
+    tag: "{{.Name}}"
+
+x-backend: &backend
+  image: ${BACKEND_IMAGE:?Set BACKEND_IMAGE}
+  init: true
+  restart: unless-stopped
+  logging: *logging
+  environment:
+    DOCUMIND_ENVIRONMENT: production
+    DOCUMIND_DATABASE_URL: "postgresql+psycopg://documind:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/documind"
+    DOCUMIND_CELERY_BROKER_URL: redis://redis:6379/0
+    DOCUMIND_RATE_LIMIT_STORAGE_URL: redis://redis:6379/1
+    DOCUMIND_S3_BUCKET: ${DOCUMIND_S3_BUCKET:?Set DOCUMIND_S3_BUCKET}
+    DOCUMIND_S3_REGION: ${AWS_REGION:?Set AWS_REGION}
+    DOCUMIND_OPENAI_API_KEY: ${DOCUMIND_OPENAI_API_KEY:?Set DOCUMIND_OPENAI_API_KEY}
+    DOCUMIND_ANSWER_MODEL: ${DOCUMIND_ANSWER_MODEL:?Set DOCUMIND_ANSWER_MODEL}
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+    migrate:
+      condition: service_completed_successfully
+
+services:
+  caddy:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    logging: *logging
+    mem_limit: 96m
+    environment:
+      DOCUMIND_DOMAIN: ${DOCUMIND_DOMAIN:?Set DOCUMIND_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      frontend:
+        condition: service_started
+
+  frontend:
+    image: ${FRONTEND_IMAGE:?Set FRONTEND_IMAGE}
+    init: true
+    restart: unless-stopped
+    logging: *logging
+    mem_limit: 256m
+    environment:
+      DOCUMIND_API_URL: http://api:8000
+      DOCUMIND_APP_ORIGIN: https://${DOCUMIND_DOMAIN:?Set DOCUMIND_DOMAIN}
+    depends_on:
+      api:
+        condition: service_healthy
+
+  migrate:
+    <<: *backend
+    command: ["alembic", "upgrade", "head"]
+    restart: "no"
+    mem_limit: 256m
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *backend
+    mem_limit: 384m
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3).close()"
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  worker:
+    <<: *backend
+    mem_limit: 512m
+    command:
+      - celery
+      - --quiet
+      - -A
+      - documind.worker
+      - worker
+      - --concurrency=1
+    stop_grace_period: 5m
+
+  dispatcher:
+    <<: *backend
+    mem_limit: 192m
+    command: ["python", "-m", "documind.dispatcher"]
+
+  postgres:
+    image: pgvector/pgvector:0.8.7-pg17-bookworm
+    restart: unless-stopped
+    logging: *logging
+    mem_limit: 384m
+    environment:
+      POSTGRES_USER: documind
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_DB: documind
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U documind -d documind"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:8
+    restart: unless-stopped
+    logging: *logging
+    mem_limit: 128m
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+      - --maxmemory-policy
+      - noeviction
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  caddy_data:
+  caddy_config:
+  postgres_data:
+  redis_data:
