@@ -57,3 +57,9 @@ variable "docker_compose_sha256" {
   type        = string
   default     = "e169103deb35aa6633a78eca0a2a0658275d573dd689a33c839c71badfa00cce"
 }
+
+variable "log_retention_days" {
+  description = "Days to keep application logs in CloudWatch."
+  type        = number
+  default     = 180
+}

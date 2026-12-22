@@ -22,3 +22,8 @@ output "server_public_ip" {
   description = "Fixed public IP address of the application server."
   value       = aws_eip.server.public_ip
 }
+
+output "log_group_name" {
+  description = "CloudWatch log group for every application container."
+  value       = aws_cloudwatch_log_group.application.name
+}
