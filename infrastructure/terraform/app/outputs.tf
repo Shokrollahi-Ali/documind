@@ -7,3 +7,18 @@ output "container_repository_urls" {
   description = "Container registry URL for each service image."
   value       = { for name, repository in aws_ecr_repository.services : name => repository.repository_url }
 }
+
+output "server_role_name" {
+  description = "IAM role used by the application server."
+  value       = aws_iam_role.server.name
+}
+
+output "server_instance_id" {
+  description = "EC2 instance ID, used to open a Session Manager terminal."
+  value       = aws_instance.server.id
+}
+
+output "server_public_ip" {
+  description = "Fixed public IP address of the application server."
+  value       = aws_eip.server.public_ip
+}

@@ -33,3 +33,27 @@ variable "container_images_to_keep" {
   type        = number
   default     = 10
 }
+
+variable "server_instance_type" {
+  description = "EC2 instance type for the application server."
+  type        = string
+  default     = "t4g.small"
+}
+
+variable "server_disk_size_gb" {
+  description = "Size of the application server's disk in GB."
+  type        = number
+  default     = 30
+}
+
+variable "docker_compose_version" {
+  description = "Docker Compose plugin version installed on the server."
+  type        = string
+  default     = "v5.8.1"
+}
+
+variable "docker_compose_sha256" {
+  description = "SHA-256 checksum of the Docker Compose plugin for linux-aarch64."
+  type        = string
+  default     = "e169103deb35aa6633a78eca0a2a0658275d573dd689a33c839c71badfa00cce"
+}

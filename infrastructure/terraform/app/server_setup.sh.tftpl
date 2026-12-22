@@ -1,0 +1,20 @@
+#!/bin/bash
+set -euo pipefail
+
+dnf install -y docker
+systemctl enable --now docker
+
+plugin_directory=/usr/local/lib/docker/cli-plugins
+mkdir -p "$plugin_directory"
+curl -fsSL -o "$plugin_directory/docker-compose" \
+  "https://github.com/docker/compose/releases/download/${docker_compose_version}/docker-compose-linux-aarch64"
+echo "${docker_compose_sha256}  $plugin_directory/docker-compose" | sha256sum --check
+chmod +x "$plugin_directory/docker-compose"
+
+fallocate -l 2G /swapfile
+chmod 600 /swapfile
+mkswap /swapfile
+swapon /swapfile
+echo "/swapfile none swap sw 0 0" >> /etc/fstab
+
+mkdir -p /opt/documind
