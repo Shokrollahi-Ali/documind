@@ -1,88 +1,124 @@
-# documind
-RAG-based document Q&amp;A app built with FastAPI, PostgreSQL/pgvector, and LangChain. Upload documents and query them with natural language.
+# DocuMind
 
-## Local backend with Docker
+Ask questions about your PDFs and get answers that point back to the exact page they came from.
 
-The backend runs as three long-running services using one image: the FastAPI API, a Celery worker, and the processing dispatcher. A separate migration service applies Alembic migrations before those services start.
+Live demo: https://ali-documind.duckdns.org
 
-This Compose setup is for local development. It uses LocalStack and exposes the API only on the host's loopback interface. Production hosting and HTTPS are separate deployment work.
+## What it does
 
-### Configuration
+- Sign up, upload a PDF, and ask questions about it once it's processed.
+- Every answer lists its sources: the page number and the passage it was based on.
+- Follow-up questions work. "What about contractors?" is understood in the context of the previous question.
+- Conversations are saved, so they're still there after a reload.
 
-Use Docker Engine with the Compose and Buildx plugins. Create the root `.env` and `backend/.env` from their respective `.env.example` files if they do not already exist. Keep existing configuration when upgrading an existing checkout.
+## How it works
 
-The root `.env` supplies `POSTGRES_PASSWORD`, `LOCALSTACK_AUTH_TOKEN`, `DOCUMIND_S3_BUCKET`, and `DOCUMIND_S3_REGION`. The database password must match the existing PostgreSQL volume. The local Compose database URL interpolates this password directly, so use URL-unreserved characters: letters, digits, hyphens, periods, underscores, and tildes.
+When a PDF is uploaded, the API stores the file in S3 and queues it. A Celery worker extracts the text, splits it into chunks, creates embeddings with OpenAI, and saves them in PostgreSQL with pgvector.
 
-The backend reads its remaining settings from `backend/.env`, including `DOCUMIND_OPENAI_API_KEY`, `DOCUMIND_ANSWER_MODEL`, and the local S3 credentials. Compose overrides database, Redis, and S3 addresses with Docker service names. Environment files are supplied at runtime and are excluded from the image.
+When a question comes in, the backend first rewrites it into a standalone question using the recent conversation, finds the most relevant chunks with a vector search, and asks the model to answer using only those chunks. The answer is saved together with its citations.
 
-Optional root `.env` settings:
+The browser only talks to the Next.js app. Its `/api` routes forward requests to FastAPI and pass the session cookie along.
 
-| Setting | Default | Purpose |
-| --- | --- | --- |
-| `DOCUMIND_WORKER_CONCURRENCY` | `2` | Number of Celery worker processes. |
-| `DOCUMIND_WORKER_STOP_GRACE_PERIOD` | `5m` | Time allowed for worker shutdown before Docker force-stops it. |
+## Stack
 
-### Start and verify
+- **Backend:** Python, FastAPI, SQLAlchemy, Alembic, Celery, LangChain
+- **Data:** PostgreSQL with pgvector, Redis, S3
+- **Frontend:** Next.js, TypeScript, Tailwind CSS, TanStack Query
+- **Infrastructure:** Docker, Terraform, AWS (EC2, S3, ECR, CloudWatch, Parameter Store), Caddy, GitHub Actions
 
-Stop API, Celery worker, and dispatcher processes started manually before switching to Compose. This frees port 8000 and ensures jobs are handled by the containerized worker.
+## Project structure
 
-Run from the repository root:
-
-```bash
-docker compose config --quiet
-docker compose up -d --build --wait --wait-timeout 180
-docker compose ps --all
-docker compose logs --tail=100 migrate api worker dispatcher
+```
+backend/          FastAPI app, Celery worker, dispatcher, migrations, tests
+frontend/         Next.js app
+infrastructure/
+  terraform/      AWS resources (state bucket in bootstrap/, everything else in app/)
+  deploy/         Production Compose file, Caddyfile, deploy and backup scripts
+  localstack/     Local S3 setup
 ```
 
-The `migrate` container should finish with exit code 0. The API should become healthy, and the worker and dispatcher should remain running. The API health check uses `/ready` to check database connectivity. A running worker or dispatcher still requires a functional check: upload a text-based PDF through the frontend, wait for Ready to ask, then ask a question and check its sources.
+## Running locally
 
-Start the frontend separately using [its instructions](frontend/README.md). Its backend URL remains `http://127.0.0.1:8000`.
+You need Docker with the Compose plugin, and Node.js 24 for the frontend.
 
-### Updates and shutdown
+1. Copy `.env.example` to `.env` in the repository root, and `backend/.env.example` to `backend/.env`. Add your LocalStack auth token to `.env` and your OpenAI key to `backend/.env`.
+2. Start the backend from the repository root:
 
-After backend code or dependency changes, rebuild and recreate the backend services. Stop them first so migrations run without the previous application version processing requests:
+   ```bash
+   docker compose up -d --build --wait --wait-timeout 180
+   ```
+
+   This starts PostgreSQL, Redis and LocalStack, runs the migrations, and starts the API, worker and dispatcher. The API listens on `http://127.0.0.1:8000`.
+
+3. Start the frontend by following [frontend/README.md](frontend/README.md).
+
+The Postgres password in the root `.env` is inserted into a database URL, so stick to letters, digits, `-`, `.`, `_` and `~`.
+
+After changing backend code, rebuild:
 
 ```bash
 docker compose stop api worker dispatcher
 docker compose up -d --build --wait --wait-timeout 180
 ```
 
-To stop the full stack while retaining its data:
+`docker compose stop` keeps your data. `docker compose down --volumes` deletes it.
+
+## Tests
+
+Backend unit tests, linting and type checks, from `backend/`:
 
 ```bash
-docker compose stop
+.venv/bin/ruff check .
+.venv/bin/ruff format --check .
+.venv/bin/mypy
+.venv/bin/pytest -m "not integration"
 ```
 
-Named volumes retain PostgreSQL, Redis, and LocalStack data. Do not use `docker compose down --volumes` unless you intend to delete that data.
+Integration tests run against real PostgreSQL, Redis and LocalStack containers and read their settings from `backend/.env.test`:
 
-Long-running services use `restart: unless-stopped`. Docker must itself start on boot; explicitly stopped containers stay stopped. Compose dependency checks apply during Compose startup, not Docker daemon restart, and restart policies do not restart a container merely because its health check fails.
+```bash
+docker compose -f compose.test.yml up -d --wait --wait-timeout 180
+cd backend
+set -a; source .env.test; set +a
+.venv/bin/alembic upgrade head
+.venv/bin/pytest -m integration
+```
 
-## Production configuration
+The test database lives in memory, so run the migration again whenever the test containers are restarted.
 
-With `DOCUMIND_ENVIRONMENT=production`, the backend refuses to start unless:
+## Deployment
 
-- `DOCUMIND_DATABASE_URL` points to a production database, not the local default.
-- `DOCUMIND_RATE_LIMIT_STORAGE_URL` points to a shared Redis, so every API container uses the same counters.
-- `DOCUMIND_OPENAI_API_KEY` and `DOCUMIND_ANSWER_MODEL` are set.
-- `DOCUMIND_S3_ENDPOINT_URL`, `DOCUMIND_S3_ACCESS_KEY_ID`, and `DOCUMIND_S3_SECRET_ACCESS_KEY` are not set. Containers reach S3 through their IAM role.
+Production runs on a single EC2 instance in AWS. Terraform creates everything: the server, an S3 bucket for documents and backups, two ECR repositories, the IAM roles, a CloudWatch log group, and the settings in Parameter Store. The server has no SSH access; administration goes through Session Manager.
 
-The frontend requires `DOCUMIND_APP_ORIGIN` in production.
+Every merge to `main` runs the tests, builds ARM images for the backend and frontend, pushes them to ECR, and deploys them to the server through Session Manager. GitHub Actions signs in to AWS with OIDC, so no AWS keys are stored in GitHub. Caddy sits in front of the app and takes care of HTTPS.
 
-All services write JSON logs to standard output. API log lines include a `request_id`, which is also returned in the `X-Request-ID` response header.
+### Production settings
 
-Questions, uploads, and sign-in attempts are rate limited. Defaults are set in `backend/.env.example` and can be changed with `DOCUMIND_QUESTION_RATE_LIMIT`, `DOCUMIND_UPLOAD_RATE_LIMIT`, and `DOCUMIND_LOGIN_RATE_LIMIT`. A request over the limit returns 429 with a `Retry-After` header.
+Secrets such as the database password and the OpenAI key live in Parameter Store under `/documind/production/` and never touch the repository.
 
-### Database backups
+With `DOCUMIND_ENVIRONMENT=production`, the backend won't start if:
 
-The production server backs up PostgreSQL every day at about 03:30 UTC to `s3://<documents bucket>/backups/postgres/`. Backups older than 30 days are deleted automatically. To run a backup now, open a Session Manager terminal on the server and run:
+- `DOCUMIND_DATABASE_URL` still points to the local default database
+- `DOCUMIND_RATE_LIMIT_STORAGE_URL` isn't a shared Redis
+- `DOCUMIND_OPENAI_API_KEY` or `DOCUMIND_ANSWER_MODEL` is missing
+- any of the S3 endpoint or access key settings are set (the server uses its IAM role instead)
+
+### Logs and rate limits
+
+All services log JSON to stdout, which ends up in CloudWatch. API log lines include a `request_id`, also returned in the `X-Request-ID` response header, which makes it easy to follow a single request.
+
+Questions, uploads and sign-in attempts are rate limited. The defaults are in `backend/.env.example` and can be changed with `DOCUMIND_QUESTION_RATE_LIMIT`, `DOCUMIND_UPLOAD_RATE_LIMIT` and `DOCUMIND_LOGIN_RATE_LIMIT`. Going over a limit returns 429 with a `Retry-After` header.
+
+### Backups
+
+The database is backed up to `s3://<documents bucket>/backups/postgres/` every night at about 03:30 UTC, and backups are kept for 30 days. To run one right away, open a Session Manager terminal on the server:
 
 ```bash
 sudo systemctl start documind-backup.service
 sudo journalctl -u documind-backup.service --since today
 ```
 
-To restore a backup, stop the services that write to the database, copy the dump from S3, and restore it into the running PostgreSQL container:
+To restore one:
 
 ```bash
 cd /opt/documind/current
@@ -93,37 +129,12 @@ sudo rm /var/tmp/restore.dump
 sudo docker compose --env-file .env -f compose.production.yml start api worker dispatcher
 ```
 
-## Document conversation history
+## Conversation API
 
-Each document has one conversation. `POST /documents/{document_id}/answer` saves the original question, answer, and source citations together after a successful response is generated. Failed requests save no partial turn. The response format remains unchanged.
+`POST /documents/{document_id}/answer` answers a question and saves it, the answer and the citations together. If something fails, nothing is saved.
 
-For follow-up questions, the backend uses the most recent 10 question-and-answer pairs to resolve references such as "it" before retrieving document passages. Set `DOCUMIND_CONVERSATION_HISTORY_MAX_TURNS` in `backend/.env` to change this window (1–50). The complete history stays in PostgreSQL. Prior messages help interpret the question; retrieved passages remain the evidence for the answer. Follow-ups use an additional model request to resolve the question.
+Follow-ups are resolved using the last 10 question-and-answer pairs (`DOCUMIND_CONVERSATION_HISTORY_MAX_TURNS`, 1 to 50). The history only helps interpret the question; the answer itself is based on the retrieved passages.
 
-`GET /documents/{document_id}/history` returns messages and their citations in chronological order. It accepts `limit` (1–100, default 50) and `before_position` for older messages. Use `next_before_position` when `has_more` is true. A document with no messages returns an empty history. Both endpoints require the document owner's session. Deleting the document deletes its history.
+`GET /documents/{document_id}/history` returns the messages and citations in order. It takes `limit` (1 to 100, default 50) and `before_position` for paging back; use `next_before_position` while `has_more` is true.
 
-If two requests generate answers from the same history, only one turn is saved; the other receives HTTP 409. Reload history before retrying. Database connections are released during model requests.
-
-This backend milestone supports follow-ups through the existing question form. Loading saved history into the frontend after a page reload is a separate milestone.
-
-### Backend checks
-
-Run lint, formatting, types, and unit tests from `backend`:
-
-```bash
-.venv/bin/ruff check .
-.venv/bin/ruff format --check .
-.venv/bin/mypy
-.venv/bin/pytest -m "not integration"
-```
-
-Integration tests read `backend/.env.test`; explicit environment variables take precedence. The configuration must select the test environment, `documind_test` database, and `documind-documents-test` bucket. Start test services from the repository root, then apply migrations using the test configuration:
-
-```bash
-docker compose -f compose.test.yml up -d --wait --wait-timeout 180
-cd backend
-set -a
-source .env.test
-set +a
-.venv/bin/alembic upgrade head
-.venv/bin/pytest -m integration
-```
+If two answers are generated from the same history at the same time, only one is saved and the other gets a 409.
