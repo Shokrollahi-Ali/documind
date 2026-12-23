@@ -73,6 +73,26 @@ All services write JSON logs to standard output. API log lines include a `reques
 
 Questions, uploads, and sign-in attempts are rate limited. Defaults are set in `backend/.env.example` and can be changed with `DOCUMIND_QUESTION_RATE_LIMIT`, `DOCUMIND_UPLOAD_RATE_LIMIT`, and `DOCUMIND_LOGIN_RATE_LIMIT`. A request over the limit returns 429 with a `Retry-After` header.
 
+### Database backups
+
+The production server backs up PostgreSQL every day at about 03:30 UTC to `s3://<documents bucket>/backups/postgres/`. Backups older than 30 days are deleted automatically. To run a backup now, open a Session Manager terminal on the server and run:
+
+```bash
+sudo systemctl start documind-backup.service
+sudo journalctl -u documind-backup.service --since today
+```
+
+To restore a backup, stop the services that write to the database, copy the dump from S3, and restore it into the running PostgreSQL container:
+
+```bash
+cd /opt/documind/current
+sudo docker compose --env-file .env -f compose.production.yml stop api worker dispatcher
+sudo aws s3 cp s3://<documents bucket>/backups/postgres/<backup file> /var/tmp/restore.dump
+sudo docker compose --env-file .env -f compose.production.yml exec -T postgres pg_restore --username documind --dbname documind --clean --if-exists < /var/tmp/restore.dump
+sudo rm /var/tmp/restore.dump
+sudo docker compose --env-file .env -f compose.production.yml start api worker dispatcher
+```
+
 ## Document conversation history
 
 Each document has one conversation. `POST /documents/{document_id}/answer` saves the original question, answer, and source citations together after a successful response is generated. Failed requests save no partial turn. The response format remains unchanged.

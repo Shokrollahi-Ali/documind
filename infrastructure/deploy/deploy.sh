@@ -44,6 +44,14 @@ start_release() {
     --wait-timeout 300
 }
 
+install_backup_timer() {
+  log "Installing the daily database backup"
+  install --mode 644 "$release_directory/systemd/documind-backup.service" /etc/systemd/system/
+  install --mode 644 "$release_directory/systemd/documind-backup.timer" /etc/systemd/system/
+  systemctl daemon-reload
+  systemctl enable --now documind-backup.timer
+}
+
 mark_current_release() {
   ln -sfn "$release_directory" "$application_directory/current"
 }
@@ -63,5 +71,6 @@ write_settings
 sign_in_to_registry
 start_release
 mark_current_release
+install_backup_timer
 remove_old_releases
 log "Release is running: $release_directory"
