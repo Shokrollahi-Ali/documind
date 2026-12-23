@@ -5,4 +5,4 @@ After=docker.service
 
 [Service]
 Type=oneshot
-ExecStart=/opt/documind/current/backup-database.sh
+ExecStart=/bin/bash /opt/documind/current/backup-database.sh
