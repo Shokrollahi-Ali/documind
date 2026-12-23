@@ -75,3 +75,15 @@ variable "domain_name" {
   type        = string
   default     = "ali-documind.duckdns.org"
 }
+
+variable "github_repository" {
+  description = "GitHub repository allowed to deploy, as owner/name."
+  type        = string
+  default     = "Shokrollahi-Ali/documind"
+}
+
+variable "github_deploy_environment" {
+  description = "GitHub Actions environment allowed to deploy."
+  type        = string
+  default     = "production"
+}

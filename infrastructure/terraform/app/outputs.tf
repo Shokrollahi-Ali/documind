@@ -32,3 +32,8 @@ output "settings_path" {
   description = "Parameter Store path that holds every application setting."
   value       = local.parameter_path
 }
+
+output "github_deploy_role_arn" {
+  description = "IAM role that GitHub Actions assumes to deploy."
+  value       = aws_iam_role.github_deploy.arn
+}

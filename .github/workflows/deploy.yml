@@ -1,0 +1,160 @@
+name: Deploy
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  backend-ci:
+    name: Backend CI
+    uses: ./.github/workflows/backend-ci.yml
+    secrets: inherit
+
+  frontend-ci:
+    name: Frontend CI
+    uses: ./.github/workflows/frontend-ci.yml
+
+  build:
+    name: Build ${{ matrix.service }} image
+    needs:
+      - backend-ci
+      - frontend-ci
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      matrix:
+        service:
+          - backend
+          - frontend
+    env:
+      IMAGE: ${{ vars.CONTAINER_REGISTRY }}/documind/${{ matrix.service }}:${{ github.sha }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+
+      - name: Sign in to AWS
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Sign in to container registry
+        run: |
+          aws ecr get-login-password |
+            docker login --username AWS --password-stdin "${{ vars.CONTAINER_REGISTRY }}"
+
+      - name: Check whether the image already exists
+        id: existing
+        run: |
+          if aws ecr describe-images \
+            --repository-name "documind/${{ matrix.service }}" \
+            --image-ids imageTag="${{ github.sha }}" >/dev/null 2>&1; then
+            echo "found=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "found=false" >>"$GITHUB_OUTPUT"
+          fi
+
+      - name: Build image
+        if: steps.existing.outputs.found == 'false'
+        run: docker build --tag "$IMAGE" "${{ matrix.service }}"
+
+      - name: Push image
+        if: steps.existing.outputs.found == 'false'
+        run: docker push "$IMAGE"
+
+  deploy:
+    name: Deploy to production
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment:
+      name: production
+      url: https://${{ vars.DOMAIN_NAME }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      RELEASE_DIRECTORY: /opt/documind/releases/${{ github.sha }}
+      DEPLOY_FILES: s3://${{ vars.DOCUMENTS_BUCKET }}/deploy/${{ github.sha }}/
+      BACKEND_IMAGE: ${{ vars.CONTAINER_REGISTRY }}/documind/backend:${{ github.sha }}
+      FRONTEND_IMAGE: ${{ vars.CONTAINER_REGISTRY }}/documind/frontend:${{ github.sha }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+
+      - name: Sign in to AWS
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Upload deployment files
+        run: aws s3 cp infrastructure/deploy/ "$DEPLOY_FILES" --recursive
+
+      - name: Run deployment on the server
+        run: |
+          commands=$(jq -n \
+            --arg release "$RELEASE_DIRECTORY" \
+            --arg files "$DEPLOY_FILES" \
+            --arg region "${{ vars.AWS_REGION }}" \
+            --arg backend "$BACKEND_IMAGE" \
+            --arg frontend "$FRONTEND_IMAGE" \
+            '{commands: [
+              "set -eu",
+              "mkdir -p \($release)",
+              "aws s3 cp \($files) \($release)/ --recursive --region \($region) --only-show-errors",
+              "bash \($release)/deploy.sh \($release) /documind/production/ \($region) \($backend) \($frontend)"
+            ]}')
+
+          command_id=$(aws ssm send-command \
+            --instance-ids "${{ vars.SERVER_INSTANCE_ID }}" \
+            --document-name AWS-RunShellScript \
+            --comment "Deploy ${{ github.sha }}" \
+            --parameters "$commands" \
+            --timeout-seconds 900 \
+            --query Command.CommandId \
+            --output text)
+
+          deployment_succeeded=true
+          aws ssm wait command-executed \
+            --command-id "$command_id" \
+            --instance-id "${{ vars.SERVER_INSTANCE_ID }}" || deployment_succeeded=false
+
+          aws ssm get-command-invocation \
+            --command-id "$command_id" \
+            --instance-id "${{ vars.SERVER_INSTANCE_ID }}" \
+            --query "[Status, StandardOutputContent, StandardErrorContent]" \
+            --output text
+
+          [ "$deployment_succeeded" = true ]
+
+      - name: Check the live site
+        run: |
+          for _ in 1 2 3 4 5 6; do
+            if curl --fail --silent --show-error --max-time 10 --output /dev/null "https://${{ vars.DOMAIN_NAME }}/"; then
+              echo "The site responds at https://${{ vars.DOMAIN_NAME }}/"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "The site did not respond" >&2
+          exit 1
