@@ -76,10 +76,28 @@ variable "domain_name" {
   default     = "ali-documind.duckdns.org"
 }
 
-variable "github_repository" {
-  description = "GitHub repository allowed to deploy, as owner/name."
+variable "github_owner" {
+  description = "GitHub account that owns the repository allowed to deploy."
   type        = string
-  default     = "Shokrollahi-Ali/documind"
+  default     = "Shokrollahi-Ali"
+}
+
+variable "github_owner_id" {
+  description = "Permanent numeric ID of the GitHub account."
+  type        = string
+  default     = "61978409"
+}
+
+variable "github_repository_name" {
+  description = "Name of the GitHub repository allowed to deploy."
+  type        = string
+  default     = "documind"
+}
+
+variable "github_repository_id" {
+  description = "Permanent numeric ID of the GitHub repository."
+  type        = string
+  default     = "1375261765"
 }
 
 variable "github_deploy_environment" {
